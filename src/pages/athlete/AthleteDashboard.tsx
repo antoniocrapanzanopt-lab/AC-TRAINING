@@ -499,8 +499,8 @@ const WorkoutDayList: React.FC<WorkoutDayListProps> = ({
                               className={`px-3 py-2 rounded-xl bg-[var(--color-panel)] border flex items-center justify-between gap-3 text-xs shadow-2xs ${
                                 isGrouped
                                   ? isSuperset
-                                    ? 'border-purple-500/50 border-l-4 border-l-purple-500 bg-purple-950/15'
-                                    : 'border-cyan-500/50 border-l-4 border-l-cyan-500 bg-cyan-950/15'
+                                    ? 'border-purple-500/50 border-l-4 border-l-purple-500 bg-purple-500/[0.06]'
+                                    : 'border-cyan-500/50 border-l-4 border-l-cyan-500 bg-cyan-500/[0.06]'
                                   : 'border-[var(--color-border)]'
                               }`}
                             >

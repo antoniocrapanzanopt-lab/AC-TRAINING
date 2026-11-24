@@ -107,6 +107,29 @@
   [data-theme="light"] .text-slate-200:not(.force-text-white *):not(.force-dark *) {
     color: #1e293b !important; /* Slate-800: ben scandito */
   }
+  [data-theme="light"] .text-purple-100:not(.force-text-white *):not(.force-dark *),
+  [data-theme="light"] .text-purple-200:not(.force-text-white *):not(.force-dark *),
+  [data-theme="light"] .text-purple-200\/90:not(.force-text-white *):not(.force-dark *),
+  [data-theme="light"] .text-purple-300:not(.force-text-white *):not(.force-dark *) {
+    color: #581c87 !important; /* Purple-900: contrasto netto su sfondi chiari/lavanda */
+  }
+  [data-theme="light"] .text-cyan-100:not(.force-text-white *):not(.force-dark *),
+  [data-theme="light"] .text-cyan-200:not(.force-text-white *):not(.force-dark *),
+  [data-theme="light"] .text-cyan-300:not(.force-text-white *):not(.force-dark *) {
+    color: #155e75 !important; /* Cyan-800: contrasto netto in light mode */
+  }
+  [data-theme="light"] .text-emerald-200:not(.force-text-white *):not(.force-dark *),
+  [data-theme="light"] .text-emerald-300:not(.force-text-white *):not(.force-dark *) {
+    color: #047857 !important; /* Emerald-700: leggibile su badge verdi chiari */
+  }
+  [data-theme="light"] .text-amber-200:not(.force-text-white *):not(.force-dark *),
+  [data-theme="light"] .text-amber-300:not(.force-text-white *):not(.force-dark *) {
+    color: #92400e !important; /* Amber-800: leggibile su badge oro chiari */
+  }
+  [data-theme="light"] .text-sky-200:not(.force-text-white *):not(.force-dark *),
+  [data-theme="light"] .text-sky-300:not(.force-text-white *):not(.force-dark *) {
+    color: #0369a1 !important; /* Sky-700 */
+  }
 
   /* PROTEZIONE TESTI BIANCHI: Bottoni con sfondi colorati, badge d'allerta e overlay foto */
   [data-theme="light"] .force-text-white,

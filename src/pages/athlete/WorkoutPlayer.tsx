@@ -1315,22 +1315,22 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
                   key={`group-block-${gInfo.groupTag}-${i}`}
                   className={`rounded-3xl p-3 sm:p-4 space-y-2.5 border-2 shadow-lg transition-all my-3 ${
                     isSuperset
-                      ? 'bg-purple-950/20 border-purple-500/60 shadow-purple-500/10'
-                      : 'bg-cyan-950/20 border-cyan-500/60 shadow-cyan-500/10'
+                      ? 'bg-purple-500/[0.08] border-purple-500/60 shadow-purple-500/10'
+                      : 'bg-cyan-500/[0.08] border-cyan-500/60 shadow-cyan-500/10'
                   }`}
                 >
                   {/* Header esplicito del Blocco Jump Serie / Super Serie */}
                   <div
                     className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border ${
                       isSuperset
-                        ? 'bg-purple-500/20 border-purple-400/50 text-purple-100'
-                        : 'bg-cyan-500/20 border-cyan-400/50 text-cyan-100'
+                        ? 'bg-purple-500/15 border-purple-500/40 text-purple-100'
+                        : 'bg-cyan-500/15 border-cyan-500/40 text-cyan-100'
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
                       <div
                         className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-black ${
-                          isSuperset ? 'bg-purple-500 text-slate-950' : 'bg-cyan-500 text-slate-950'
+                          isSuperset ? 'bg-purple-500 text-white force-text-white' : 'bg-cyan-500 text-slate-950'
                         }`}
                       >
                         {isSuperset ? <Layers className="w-4 h-4 stroke-[2.5]" /> : <Repeat className="w-4 h-4 stroke-[2.5]" />}
@@ -1343,7 +1343,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
                               : `🔄 CIRCUITO ${gInfo.baseLetter} (${groupExercises.length} ESERCIZI)`}
                           </span>
                         </div>
-                        <p className="text-[11px] sm:text-xs font-semibold text-purple-200/90 mt-0.5">
+                        <p className={`text-[11px] sm:text-xs font-semibold mt-0.5 ${isSuperset ? 'text-purple-200' : 'text-cyan-200'}`}>
                           Alterna 1 serie di{' '}
                           <strong className="text-white font-black">{groupExercises[0]?.name}</strong> e 1 serie di{' '}
                           <strong className="text-white font-black">
