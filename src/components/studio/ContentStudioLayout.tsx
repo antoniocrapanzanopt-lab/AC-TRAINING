@@ -1,21 +1,20 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { StudioTab } from '../../types/studio';
 import { ContentStudioHeader } from './ContentStudioHeader';
-import { ContentStudioSidebar } from './ContentStudioSidebar';
 import { StudioDashboardPage } from '../../pages/studio/StudioDashboardPage';
-import { StudioInboxPage } from '../../pages/studio/StudioInboxPage';
+import { StudioFocusPage } from '../../pages/studio/StudioFocusPage';
 import { StudioPipelinePage } from '../../pages/studio/StudioPipelinePage';
-import { StudioCalendarPage } from '../../pages/studio/StudioCalendarPage';
-import { StudioLibraryPage } from '../../pages/studio/StudioLibraryPage';
-import { StudioReelPage } from '../../pages/studio/StudioReelPage';
-import { StudioCarouselPage } from '../../pages/studio/StudioCarouselPage';
-import { StudioStoryPage } from '../../pages/studio/StudioStoryPage';
-import { StudioCoverPage } from '../../pages/studio/StudioCoverPage';
 import { StudioBrandKitPage } from '../../pages/studio/StudioBrandKitPage';
-import { StudioAnalyticsPage } from '../../pages/studio/StudioAnalyticsPage';
+import { ReelCommunicationAuditModal } from './ReelCommunicationAuditModal';
 import { ContentDrawerEditor, preloadDrawerEditors } from '../contents/ContentDrawerEditor';
 import { useContents } from '../../context/ContentsContext';
 import { useInbox } from '../../context/InboxContext';
+import {
+  StudioProductivityProvider,
+  useStudioProductivity,
+  POMODORO_WORK_SECONDS,
+} from '../../context/StudioProductivityContext';
+import { getLocalDateKey } from '../../types/productivity';
 import { InstagramContent, ContentType, ContentStatus } from '../../types/inboxAndContent';
 import { ToastContainer } from '../common/ToastContainer';
 
@@ -24,23 +23,34 @@ interface ContentStudioLayoutProps {
   initialTab?: StudioTab;
 }
 
-export const ContentStudioLayout: React.FC<ContentStudioLayoutProps> = ({
+const ContentStudioShell: React.FC<ContentStudioLayoutProps> = ({
   onSwitchToCoaching,
   initialTab = 'dashboard',
 }) => {
   const [activeTab, setActiveTab] = useState<StudioTab>(initialTab);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  // Stato per editor drawer comune
+  // Stato per editor drawer unificato
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [contentToEdit, setContentToEdit] = useState<InstagramContent | null>(null);
+  const [autoOpenStudio, setAutoOpenStudio] = useState(false);
   const [defaultNewType, setDefaultNewType] = useState<ContentType>('reel');
   const [defaultNewStatus, setDefaultNewStatus] = useState<ContentStatus>('idea');
   const [scheduledDateForNew, setScheduledDateForNew] = useState<string | undefined>(undefined);
-  const [selectedStudioContent, setSelectedStudioContent] = useState<InstagramContent | null>(null);
+
+  // Stato modale Audit Comunicazione Reel 3-Livelli
+  const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
+  const [auditInitialContent, setAuditInitialContent] = useState<InstagramContent | null>(null);
 
   const { contents } = useContents();
   const { entries } = useInbox();
+  const {
+    tasks,
+    monthlyFocus,
+    pomodoroPhase,
+    pomodoroRemainingSec,
+    isPomodoroRunning,
+    togglePausePomodoro,
+  } = useStudioProductivity();
 
   // Precarica in idle i moduli editor in modo che al click siano già caldi in memoria
   useEffect(() => {
@@ -50,44 +60,67 @@ export const ContentStudioLayout: React.FC<ContentStudioLayoutProps> = ({
     return () => clearTimeout(timer);
   }, []);
 
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
-
-  // Badge counts
-  const inboxCount = useMemo(() => {
-    return entries.filter((e) => e.status === 'raw' || e.status === 'processed').length;
-  }, [entries]);
-
+  // Conteggio contenuti attivi nella Pipeline (inclusi spunti Inbox non ancora convertiti)
   const pipelineActiveCount = useMemo(() => {
-    return contents.filter((c) => c.status !== 'published').length;
-  }, [contents]);
-
-  const todayToRecordCount = useMemo(() => {
-    return contents.filter(
-      (c) => c.status === 'ready_to_record' || (c.status === 'script_draft' && c.scheduled_for?.slice(0, 10) === todayStr)
+    const activeContents = contents.filter(
+      (c) => c.status !== 'published' && c.status !== 'repurpose'
     ).length;
-  }, [contents, todayStr]);
+    const activeInbox = entries.filter(
+      (e) => e.status === 'raw' || e.status === 'processed'
+    ).length;
+    return activeContents + activeInbox;
+  }, [contents, entries]);
+
+  const todayToRecordCount = useMemo(
+    () => contents.filter((c) => c.status === 'ready_to_record').length,
+    [contents]
+  );
+
+  const todayKey = getLocalDateKey();
+  const todayTop3RemainingCount = useMemo(
+    () =>
+      tasks.filter(
+        (t) => t.top3_date === todayKey && Boolean(t.top3_slot) && !t.is_completed
+      ).length,
+    [tasks, todayKey]
+  );
+
+  const showPomodoroPill =
+    isPomodoroRunning ||
+    pomodoroPhase === 'break' ||
+    pomodoroRemainingSec < POMODORO_WORK_SECONDS;
 
   // Apertura drawer con contenuto esistente
   const handleOpenContentEditor = (content: InstagramContent) => {
     setContentToEdit(content);
+    setAutoOpenStudio(false);
+    setIsDrawerOpen(true);
+  };
+
+  // Apertura diretta dello Studio grafico (Carousel/Story) dentro l'editor unificato
+  const handleOpenContentStudio = (content: InstagramContent) => {
+    setContentToEdit(content);
+    setAutoOpenStudio(content.type === 'carousel' || content.type === 'story');
     setIsDrawerOpen(true);
   };
 
   // Creazione nuovo contenuto con drawer
-  const handleQuickNewContent = (defaultType: ContentType = 'reel', defaultStatus: ContentStatus = 'idea', scheduledDate?: string) => {
+  const handleQuickNewContent = (
+    defaultType: ContentType = 'reel',
+    defaultStatus: ContentStatus = 'idea',
+    scheduledDate?: string
+  ) => {
     setContentToEdit(null);
+    setAutoOpenStudio(false);
     setDefaultNewType(defaultType);
     setDefaultNewStatus(defaultStatus);
     setScheduledDateForNew(scheduledDate);
     setIsDrawerOpen(true);
   };
 
-  // Navigazione a Studio specifico
-  const handleNavigateToStudio = (tab: StudioTab, content?: InstagramContent) => {
-    if (content) {
-      setSelectedStudioContent(content);
-    }
-    setActiveTab(tab);
+  const handleOpenReelAudit = (content?: InstagramContent | null) => {
+    setAuditInitialContent(content ?? null);
+    setIsAuditModalOpen(true);
   };
 
   const renderActivePage = () => {
@@ -95,92 +128,26 @@ export const ContentStudioLayout: React.FC<ContentStudioLayoutProps> = ({
       case 'dashboard':
         return (
           <StudioDashboardPage
-            onNavigate={(t) => setActiveTab(t)}
+            onNavigate={setActiveTab}
             onOpenContent={handleOpenContentEditor}
-            onQuickNewIdea={() => setActiveTab('inbox')}
-            onQuickNewReel={() => setActiveTab('reel_studio')}
-            onQuickNewCarousel={() => setActiveTab('carousel_studio')}
-            onQuickNewStory={() => setActiveTab('story_studio')}
+            onOpenReelAudit={() => handleOpenReelAudit(null)}
+            onQuickNewIdea={() => handleQuickNewContent('reel', 'idea')}
+            onQuickNewReel={() => handleQuickNewContent('reel', 'idea')}
+            onQuickNewCarousel={() => handleQuickNewContent('carousel', 'idea')}
+            onQuickNewStory={() => handleQuickNewContent('story', 'idea')}
           />
         );
-
-      case 'inbox':
-        return (
-          <StudioInboxPage
-            onNavigateToStudio={handleNavigateToStudio}
-            onOpenContentEditor={handleOpenContentEditor}
-          />
-        );
-
+      case 'focus':
+        return <StudioFocusPage onOpenReelAudit={() => handleOpenReelAudit(null)} />;
+      case 'brand_kit':
+        return <StudioBrandKitPage />;
       case 'pipeline':
+      default:
         return (
           <StudioPipelinePage
             onOpenContentEditor={handleOpenContentEditor}
-            onNavigateToStudio={handleNavigateToStudio}
+            onOpenContentStudio={handleOpenContentStudio}
             onQuickNewContent={handleQuickNewContent}
-          />
-        );
-
-      case 'calendar':
-        return (
-          <StudioCalendarPage
-            onOpenContentEditor={handleOpenContentEditor}
-            onQuickNewContent={handleQuickNewContent}
-          />
-        );
-
-      case 'library':
-        return (
-          <StudioLibraryPage
-            onOpenContentEditor={handleOpenContentEditor}
-            onNavigateToStudio={handleNavigateToStudio}
-          />
-        );
-
-      case 'reel_studio':
-        return (
-          <StudioReelPage
-            initialContent={selectedStudioContent}
-            onNavigateToStudio={handleNavigateToStudio}
-          />
-        );
-
-      case 'carousel_studio':
-        return (
-          <StudioCarouselPage
-            initialContent={selectedStudioContent}
-          />
-        );
-
-      case 'story_studio':
-        return (
-          <StudioStoryPage
-            initialContent={selectedStudioContent}
-          />
-        );
-
-      case 'cover_studio':
-        return (
-          <StudioCoverPage
-            initialContent={selectedStudioContent}
-          />
-        );
-
-      case 'brand_kit':
-        return <StudioBrandKitPage />;
-
-      case 'analytics':
-        return <StudioAnalyticsPage />;
-
-      default:
-        return (
-          <StudioDashboardPage
-            onNavigate={(t) => setActiveTab(t)}
-            onOpenContent={handleOpenContentEditor}
-            onQuickNewIdea={() => setActiveTab('inbox')}
-            onQuickNewReel={() => setActiveTab('reel_studio')}
-            onQuickNewCarousel={() => setActiveTab('carousel_studio')}
-            onQuickNewStory={() => setActiveTab('story_studio')}
           />
         );
     }
@@ -188,53 +155,80 @@ export const ContentStudioLayout: React.FC<ContentStudioLayoutProps> = ({
 
   return (
     <div className="min-h-screen bg-[#070A10] text-slate-100 flex flex-col font-sans selection:bg-amber-400 selection:text-slate-950">
-      
-      {/* HEADER DEDICATO AC CONTENT STUDIO */}
+      {/* TOP BAR UNICA A 4 TAB + PILLOLA POMODORO */}
       <ContentStudioHeader
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        onQuickNewIdea={() => setActiveTab('inbox')}
-        onQuickNewReel={() => setActiveTab('reel_studio')}
-        onQuickNewCarousel={() => setActiveTab('carousel_studio')}
-        onQuickNewStory={() => setActiveTab('story_studio')}
+        pipelineActiveCount={pipelineActiveCount}
+        todayToRecordCount={todayToRecordCount}
+        todayTop3RemainingCount={todayTop3RemainingCount}
+        pomodoroPhase={pomodoroPhase}
+        pomodoroRemainingSec={pomodoroRemainingSec}
+        isPomodoroRunning={isPomodoroRunning}
+        showPomodoroPill={showPomodoroPill}
+        onTogglePomodoro={togglePausePomodoro}
+        onQuickNewReel={() => handleQuickNewContent('reel', 'idea')}
+        onQuickNewCarousel={() => handleQuickNewContent('carousel', 'idea')}
+        onQuickNewStory={() => handleQuickNewContent('story', 'idea')}
         onSwitchToCoaching={onSwitchToCoaching}
-        isMobileMenuOpen={isMobileMenuOpen}
-        onToggleMobileMenu={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
       />
 
-      <div className="flex flex-1 relative">
-        {/* SIDEBAR DEDICATA AC CONTENT STUDIO */}
-        <ContentStudioSidebar
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          isOpenMobile={isMobileMenuOpen}
-          onCloseMobile={() => setIsMobileMenuOpen(false)}
-          inboxCount={inboxCount}
-          pipelineActiveCount={pipelineActiveCount}
-          todayToRecordCount={todayToRecordCount}
-        />
+      {/* CONTENUTO A LARGHEZZA PIENA */}
+      <main
+        className={`flex-1 w-full min-w-0 overflow-x-hidden ${
+          activeTab === 'pipeline'
+            ? 'px-4 sm:px-6 py-4 sm:py-5'
+            : 'p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto'
+        }`}
+      >
+        {renderActivePage()}
+      </main>
 
-        {/* CONTENUTO DELLA PAGINA ATTIVA */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1920px] mx-auto w-full min-w-0 overflow-x-hidden">
-          {renderActivePage()}
-        </main>
-      </div>
-
-      {/* DRAWER EDITOR PER MODIFICA DETTAGLIATA O CREAZIONE */}
+      {/* DRAWER EDITOR UNIFICATO */}
       {isDrawerOpen && (
         <ContentDrawerEditor
           isOpen={isDrawerOpen}
           onClose={() => {
             setIsDrawerOpen(false);
             setContentToEdit(null);
+            setAutoOpenStudio(false);
           }}
           contentToEdit={contentToEdit}
-          initialData={contentToEdit ? undefined : { type: defaultNewType, status: defaultNewStatus, scheduled_for: scheduledDateForNew }}
+          initialData={
+            contentToEdit
+              ? undefined
+              : {
+                  type: defaultNewType,
+                  status: defaultNewStatus,
+                  scheduled_for: scheduledDateForNew,
+                }
+          }
           mode={contentToEdit ? 'edit' : 'create'}
+          autoOpenStudio={autoOpenStudio}
+          monthlyFocus={monthlyFocus}
+          onOpenReelAudit={(content) => handleOpenReelAudit(content)}
         />
       )}
 
+      {/* MODALE AUDIT COMUNICAZIONE REEL 3-LIVELLI */}
+      <ReelCommunicationAuditModal
+        isOpen={isAuditModalOpen}
+        onClose={() => {
+          setIsAuditModalOpen(false);
+          setAuditInitialContent(null);
+        }}
+        initialContent={auditInitialContent}
+      />
+
       <ToastContainer />
     </div>
+  );
+};
+
+export const ContentStudioLayout: React.FC<ContentStudioLayoutProps> = (props) => {
+  return (
+    <StudioProductivityProvider>
+      <ContentStudioShell {...props} />
+    </StudioProductivityProvider>
   );
 };

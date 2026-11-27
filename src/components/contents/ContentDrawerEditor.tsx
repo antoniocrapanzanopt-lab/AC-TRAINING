@@ -13,6 +13,7 @@ import {
   Sparkles,
   Layers,
   ChevronDown,
+  ChevronUp,
   Maximize2,
   Minimize2,
   Type,
@@ -27,6 +28,7 @@ import {
   Trash2,
   ArrowRight,
   ArrowLeftRight,
+  Target,
 } from 'lucide-react';
 import {
   InstagramContent,
@@ -34,6 +36,7 @@ import {
   ContentPillar,
   ContentStatus,
 } from '../../types/inboxAndContent';
+import { MonthlyCommunicationFocus } from '../../types/productivity';
 import { InstagramCarousel } from '../../types/carousel';
 import { InstagramCoverData } from '../../types/cover';
 import { InstagramStorySequence } from '../../types/story';
@@ -84,6 +87,9 @@ interface ContentDrawerEditorProps {
   contentToEdit?: InstagramContent | null;
   initialData?: Partial<InstagramContent>;
   mode?: 'create' | 'edit';
+  autoOpenStudio?: boolean;
+  monthlyFocus?: MonthlyCommunicationFocus | null;
+  onOpenReelAudit?: (content: InstagramContent) => void;
 }
 
 const CONTENT_TYPES: { value: ContentType; label: string; icon: string; desc: string }[] = [
@@ -104,16 +110,29 @@ const CONTENT_PILLARS: { value: ContentPillar; label: string }[] = [
   { value: 'promotion_launch', label: '🚀 Promozione & Lanci' },
 ];
 
-const CONTENT_STATUSES: { value: ContentStatus; label: string }[] = [
-  { value: 'idea', label: '💡 Idee & Spunti' },
-  { value: 'script_draft', label: '📝 Script in Bozza' },
-  { value: 'ready_to_record', label: '🎬 Pronto da Registrare' },
-  { value: 'recorded', label: '📹 Registrato' },
-  { value: 'editing', label: '✂️ In Montaggio' },
-  { value: 'ready_to_publish', label: '🚀 Pronto da Pubblicare' },
-  { value: 'published', label: '✅ Pubblicato' },
-  { value: 'repurpose', label: '♻️ Da Riutilizzare' },
+const PIPELINE_STATUS_STEPS: { value: ContentStatus; label: string; shortLabel: string; activeClass: string }[] = [
+  { value: 'idea', label: 'Idee', shortLabel: 'Idee', activeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/50' },
+  { value: 'script_draft', label: 'Script', shortLabel: 'Script', activeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/50' },
+  { value: 'ready_to_record', label: 'Da registrare', shortLabel: 'Registra', activeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },
+  { value: 'editing', label: 'Montaggio', shortLabel: 'Montaggio', activeClass: 'bg-purple-500/20 text-purple-300 border-purple-500/50' },
+  { value: 'ready_to_publish', label: 'Pronti', shortLabel: 'Pronti', activeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50' },
+  { value: 'published', label: 'Pubblicati', shortLabel: 'Pubblicati', activeClass: 'bg-slate-600/30 text-slate-200 border-slate-500/60' },
 ];
+
+function normalizeEditorStatus(status?: ContentStatus | null): ContentStatus {
+  if (!status || status === 'idea') return 'idea';
+  if (status === 'script_draft') return 'script_draft';
+  if (status === 'ready_to_record') return 'ready_to_record';
+  if (status === 'recorded' || status === 'editing') return 'editing';
+  if (status === 'ready_to_publish') return 'ready_to_publish';
+  if (status === 'published' || status === 'repurpose') return 'published';
+  return 'idea';
+}
+
+function formatLocalDateTimeInput(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 const QUICK_HOOK_TEMPLATES = [
   'Se senti [Esercizio] su [Muscolo errato], fermati subito: stai facendo questo errore...',
@@ -179,9 +198,9 @@ type ScriptFontSize = 'sm' | 'base' | 'lg' | 'xl';
 type ScriptFontFamily = 'sans' | 'mono';
 
 const FONT_SIZE_CLASSES: Record<ScriptFontSize, { editor: string; label: string; px: string }> = {
-  sm: { editor: 'text-xs leading-relaxed', label: 'Compatto', px: '12px' },
-  base: { editor: 'text-sm leading-relaxed', label: 'Standard', px: '14px' },
-  lg: { editor: 'text-base leading-relaxed', label: 'Grande', px: '16px' },
+  sm: { editor: 'text-[13px] leading-relaxed', label: 'Compatto', px: '13px' },
+  base: { editor: 'text-[15px] leading-7', label: 'Standard', px: '15px' },
+  lg: { editor: 'text-base leading-7', label: 'Grande', px: '16px' },
   xl: { editor: 'text-lg leading-loose', label: 'Leggibile', px: '18px' },
 };
 
@@ -198,22 +217,39 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
   contentToEdit,
   initialData,
   mode: propMode,
+  autoOpenStudio = false,
+  monthlyFocus = null,
+  onOpenReelAudit,
 }) => {
   const mode: 'create' | 'edit' = propMode || (contentToEdit && contentToEdit.id ? 'edit' : 'create');
   const { createContent, updateContent, deleteContentById } = useContents();
   const { showSuccess, showError } = useToast();
 
-  const handleDelete = async () => {
-    if (!contentToEdit?.id) return;
-    const confirmDelete = window.confirm(
-      `Sei sicuro di voler eliminare definitivamente "${title || contentToEdit.title}"?`
-    );
-    if (!confirmDelete) return;
+  // ID effettivo del contenuto (aggiornato se creato via Salva senza chiudere)
+  const [savedContentId, setSavedContentId] = useState<string | null>(contentToEdit?.id ?? null);
+  const effectiveContentId = savedContentId || contentToEdit?.id || null;
+  const isEditSession = Boolean(effectiveContentId);
+
+  // Conferme inline (al posto di window.confirm)
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [showUnsavedCloseConfirm, setShowUnsavedCloseConfirm] = useState(false);
+  const [showHookTemplates, setShowHookTemplates] = useState(false);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [savedSnapshot, setSavedSnapshot] = useState<string>('');
+  const [graphicsDirty, setGraphicsDirty] = useState(false);
+
+  const handleConfirmDelete = async () => {
+    if (!effectiveContentId) return;
     try {
-      await deleteContentById(contentToEdit.id);
+      setIsDeleting(true);
+      await deleteContentById(effectiveContentId);
+      setShowDeleteConfirm(false);
       onClose();
     } catch {
       // Errore già mostrato da context
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -230,6 +266,7 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
   const [carouselData, setCarouselData] = useState<InstagramCarousel | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [copiedCaption, setCopiedCaption] = useState(false);
+  const [copiedFullPost, setCopiedFullPost] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
 
   // Modale Carousel Studio
@@ -413,6 +450,17 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
       setCarouselData(null);
       setCoverData(null);
       setStoryData(null);
+      setSavedContentId(null);
+      setSavedSnapshot('');
+      setGraphicsDirty(false);
+      setLastSavedAt(null);
+      setShowDeleteConfirm(false);
+      setShowUnsavedCloseConfirm(false);
+      setShowHookTemplates(false);
+      setIsCarouselStudioOpen(false);
+      setIsCoverStudioOpen(false);
+      setIsStoryStudioOpen(false);
+      setIsFocusMode(false);
       return;
     }
 
@@ -429,19 +477,68 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
     if (mode === 'edit' && contentToEdit && contentToEdit.id) {
       // MODALITÀ EDIT: CARICA ESCLUSIVAMENTE IL CONTENUTO CON L'ID RICHIESTO
       const normalizedType = normalizeContentFormat(contentToEdit.type);
-      setTitle(contentToEdit.title || '');
+      const initTitle = contentToEdit.title || '';
+      const initPillar = contentToEdit.pillar || 'technique_execution';
+      const initStatus = normalizeEditorStatus(contentToEdit.status);
+      const initHook = contentToEdit.hook || '';
+      const initScript = contentToEdit.script_body || '';
+      const initCaption = contentToEdit.caption || '';
+      const initCta = contentToEdit.call_to_action || '';
+      const initScheduled = contentToEdit.scheduled_for ? contentToEdit.scheduled_for.slice(0, 16) : '';
+      const initNotes = contentToEdit.internal_notes || '';
+
+      setSavedContentId(contentToEdit.id);
+      setTitle(initTitle);
       setType(normalizedType);
-      setPillar(contentToEdit.pillar || 'technique_execution');
-      setStatus(contentToEdit.status || 'idea');
-      setHook(contentToEdit.hook || '');
-      setScriptBody(contentToEdit.script_body || '');
-      setCaption(contentToEdit.caption || '');
-      setCallToAction(contentToEdit.call_to_action || '');
-      setScheduledFor(contentToEdit.scheduled_for ? contentToEdit.scheduled_for.slice(0, 16) : '');
-      setInternalNotes(contentToEdit.internal_notes || '');
+      setPillar(initPillar);
+      setStatus(initStatus);
+      setHook(initHook);
+      setScriptBody(initScript);
+      setCaption(initCaption);
+      setCallToAction(initCta);
+      setScheduledFor(initScheduled);
+      setInternalNotes(initNotes);
       setCarouselData(contentToEdit.carousel_data || null);
       setCoverData(contentToEdit.cover_data || null);
       setStoryData(contentToEdit.story_data || null);
+      setGraphicsDirty(false);
+      setLastSavedAt(null);
+      setShowDeleteConfirm(false);
+      setShowUnsavedCloseConfirm(false);
+      setSavedSnapshot(
+        JSON.stringify({
+          title: initTitle.trim(),
+          type: normalizedType,
+          pillar: initPillar,
+          status: initStatus,
+          hook: initHook.trim(),
+          scriptBody: initScript,
+          caption: initCaption,
+          callToAction: initCta.trim(),
+          scheduledFor: initScheduled,
+          internalNotes: initNotes.trim(),
+        })
+      );
+
+      const openRequestedStudioIfNeeded = (
+        resolvedCarousel: InstagramCarousel | null,
+        resolvedStory: InstagramStorySequence | null
+      ) => {
+        if (!autoOpenStudio) return;
+        if (normalizedType === 'carousel') {
+          if (!resolvedCarousel) {
+            setCarouselData(createEmptyCarousel(contentToEdit.id));
+          }
+          setCarouselStudioInitialSlideIndex(0);
+          setIsCarouselStudioOpen(true);
+        } else if (normalizedType === 'story') {
+          if (!resolvedStory) {
+            setStoryData(createDefaultStorySequence(initTitle));
+          }
+          setStoryStudioInitialIndex(0);
+          setIsStoryStudioOpen(true);
+        }
+      };
 
       // Se i dati grafici non erano già presenti nell'oggetto listing, caricali via getContentGraphics
       if (contentToEdit.id && (!contentToEdit.carousel_data && !contentToEdit.cover_data && !contentToEdit.story_data)) {
@@ -450,10 +547,22 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
             if (graphics.carousel_data) setCarouselData(graphics.carousel_data);
             if (graphics.cover_data) setCoverData(graphics.cover_data);
             if (graphics.story_data) setStoryData(graphics.story_data);
+            openRequestedStudioIfNeeded(
+              graphics.carousel_data || null,
+              graphics.story_data || null
+            );
           }
         }).catch((err) => {
           console.warn('Errore caricamento graphics on-demand in drawer:', err);
+          if (lastContentIdRef.current === contentToEdit.id) {
+            openRequestedStudioIfNeeded(null, null);
+          }
         });
+      } else {
+        openRequestedStudioIfNeeded(
+          contentToEdit.carousel_data || null,
+          contentToEdit.story_data || null
+        );
       }
 
       if (normalizedType === 'story') {
@@ -466,19 +575,48 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
     } else {
       // MODALITÀ CREATE: NESSUN DATO PRECEDENTE O DEMO, TUTTI I CAMPI VUOTI
       const initialType = normalizeContentFormat(initialData?.type);
-      setTitle(initialData?.title || '');
+      const initTitle = initialData?.title || '';
+      const initPillar = initialData?.pillar || 'technique_execution';
+      const initStatus = normalizeEditorStatus(initialData?.status);
+      const initHook = initialData?.hook || '';
+      const initScript = initialData?.script_body || '';
+      const initCaption = initialData?.caption || '';
+      const initCta = initialData?.call_to_action || '';
+      const initScheduled = initialData?.scheduled_for ? initialData.scheduled_for.slice(0, 16) : '';
+      const initNotes = initialData?.internal_notes || '';
+
+      setSavedContentId(null);
+      setTitle(initTitle);
       setType(initialType);
-      setPillar(initialData?.pillar || 'technique_execution');
-      setStatus(initialData?.status || 'idea');
-      setHook(initialData?.hook || '');
-      setScriptBody(initialData?.script_body || '');
-      setCaption(initialData?.caption || '');
-      setCallToAction(initialData?.call_to_action || '');
-      setScheduledFor(initialData?.scheduled_for ? initialData.scheduled_for.slice(0, 16) : '');
-      setInternalNotes(initialData?.internal_notes || '');
+      setPillar(initPillar);
+      setStatus(initStatus);
+      setHook(initHook);
+      setScriptBody(initScript);
+      setCaption(initCaption);
+      setCallToAction(initCta);
+      setScheduledFor(initScheduled);
+      setInternalNotes(initNotes);
       setCarouselData(null);
       setCoverData(null);
       setStoryData(null);
+      setGraphicsDirty(false);
+      setLastSavedAt(null);
+      setShowDeleteConfirm(false);
+      setShowUnsavedCloseConfirm(false);
+      setSavedSnapshot(
+        JSON.stringify({
+          title: initTitle.trim(),
+          type: initialType,
+          pillar: initPillar,
+          status: initStatus,
+          hook: initHook.trim(),
+          scriptBody: initScript,
+          caption: initCaption,
+          callToAction: initCta.trim(),
+          scheduledFor: initScheduled,
+          internalNotes: initNotes.trim(),
+        })
+      );
       if (initialType === 'story') {
         setActiveTab('story_visual');
       } else if (initialType === 'post') {
@@ -487,7 +625,7 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
         setActiveTab('script');
       }
     }
-  }, [isOpen, mode, contentToEdit, initialData]);
+  }, [isOpen, mode, contentToEdit, initialData, autoOpenStudio]);
 
   // Gestione Teleprompter Auto-Scroll in Focus Mode
   useEffect(() => {
@@ -531,80 +669,191 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
     };
   }, [isTeleprompterActive, scrollSpeed]);
 
-  const handleSave = useCallback(async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!title.trim() || isSaving) return;
-
-    setIsSaving(true);
-    try {
-      const payload: Partial<InstagramContent> = {
+  const currentTextSnapshot = useMemo(
+    () =>
+      JSON.stringify({
         title: title.trim(),
         type,
         pillar,
         status,
-        hook: type === 'story' && storyData?.stories?.[0]
-          ? storyData.stories[0].headline
-          : type === 'carousel' && carouselData?.slides?.[0]
-          ? (carouselData.slides[0].headline || carouselData.slides[0].headlineHighlight || null)
-          : (hook.trim() || null),
-        script_body: scriptBody.trim() || null,
-        caption: caption.trim() || null,
-        call_to_action: type === 'story' && storyData?.stories && storyData.stories.length > 0
-          ? (storyData.stories[storyData.stories.length - 1].bodyText || callToAction.trim() || null)
-          : type === 'carousel' && carouselData?.slides && carouselData.slides.length > 0
-          ? (carouselData.slides[carouselData.slides.length - 1].bodyText || carouselData.slides[carouselData.slides.length - 1].headline || null)
-          : (callToAction.trim() || null),
-        scheduled_for: scheduledFor ? new Date(scheduledFor).toISOString() : null,
-        internal_notes: internalNotes.trim() || null,
-        carousel_data: carouselData,
-        cover_data: coverData,
-        story_data: storyData,
-        origin_inbox_id: contentToEdit?.origin_inbox_id || initialData?.origin_inbox_id || null,
-      };
+        hook: hook.trim(),
+        scriptBody,
+        caption,
+        callToAction: callToAction.trim(),
+        scheduledFor,
+        internalNotes: internalNotes.trim(),
+      }),
+    [title, type, pillar, status, hook, scriptBody, caption, callToAction, scheduledFor, internalNotes]
+  );
 
-      if (mode === 'edit' && contentToEdit && contentToEdit.id) {
-        await updateContent(contentToEdit.id, payload);
-      } else {
-        await createContent(payload);
+  const hasUnsavedChanges = useMemo(
+    () => savedSnapshot !== '' && (currentTextSnapshot !== savedSnapshot || graphicsDirty),
+    [savedSnapshot, currentTextSnapshot, graphicsDirty]
+  );
+
+  const handleSave = useCallback(
+    async (options?: { closeAfterSave?: boolean }) => {
+      const closeAfterSave = options?.closeAfterSave ?? true;
+      if (!title.trim() || isSaving) return;
+
+      setIsSaving(true);
+      try {
+        const payload: Partial<InstagramContent> = {
+          title: title.trim(),
+          type,
+          pillar,
+          status,
+          hook:
+            type === 'story' && storyData?.stories?.[0]
+              ? storyData.stories[0].headline
+              : type === 'carousel' && carouselData?.slides?.[0]
+                ? carouselData.slides[0].headline || carouselData.slides[0].headlineHighlight || null
+                : hook.trim() || null,
+          script_body: scriptBody.trim() || null,
+          caption: caption.trim() || null,
+          call_to_action:
+            type === 'story' && storyData?.stories && storyData.stories.length > 0
+              ? storyData.stories[storyData.stories.length - 1].bodyText || callToAction.trim() || null
+              : type === 'carousel' && carouselData?.slides && carouselData.slides.length > 0
+                ? carouselData.slides[carouselData.slides.length - 1].bodyText ||
+                  carouselData.slides[carouselData.slides.length - 1].headline ||
+                  null
+                : callToAction.trim() || null,
+          scheduled_for: scheduledFor ? new Date(scheduledFor).toISOString() : null,
+          internal_notes: internalNotes.trim() || null,
+          carousel_data: carouselData,
+          cover_data: coverData,
+          story_data: storyData,
+          origin_inbox_id: contentToEdit?.origin_inbox_id || initialData?.origin_inbox_id || null,
+        };
+
+        if (effectiveContentId) {
+          await updateContent(effectiveContentId, payload);
+        } else {
+          const created = await createContent(payload);
+          setSavedContentId(created.id);
+          lastContentIdRef.current = created.id;
+        }
+
+        // Aggiorna snapshot pulito e orario ultimo salvataggio
+        setSavedSnapshot(currentTextSnapshot);
+        setGraphicsDirty(false);
+        setShowUnsavedCloseConfirm(false);
+        setLastSavedAt(
+          new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
+        );
+
+        // Rimuovi bozza locale dopo salvataggio completato
+        if (draftStorageKey) {
+          try {
+            localStorage.removeItem(draftStorageKey);
+          } catch {
+            // ignore
+          }
+        }
+
+        if (closeAfterSave) {
+          onClose();
+        }
+      } catch (err: unknown) {
+        console.error('Errore salvataggio:', err);
+        const msg = err instanceof Error ? err.message : 'Errore nel salvataggio del contenuto.';
+        showError(
+          `Salvataggio non completato: ${msg}. La bozza è comunque al sicuro nella cache locale.`
+        );
+      } finally {
+        setIsSaving(false);
       }
+    },
+    [
+      title,
+      isSaving,
+      type,
+      pillar,
+      status,
+      hook,
+      scriptBody,
+      caption,
+      callToAction,
+      scheduledFor,
+      internalNotes,
+      carouselData,
+      coverData,
+      storyData,
+      contentToEdit,
+      initialData,
+      effectiveContentId,
+      currentTextSnapshot,
+      updateContent,
+      createContent,
+      onClose,
+      draftStorageKey,
+      showError,
+    ]
+  );
 
-      // Rimuovi bozza locale dopo salvataggio completato
-      if (draftStorageKey) {
-        try {
-          localStorage.removeItem(draftStorageKey);
-        } catch {}
-      }
-
-      onClose();
-    } catch (err: unknown) {
-      console.error('Errore salvataggio:', err);
-      const msg = err instanceof Error ? err.message : 'Errore nel salvataggio del contenuto.';
-      showError(`Salvataggio non completato: ${msg}. La bozza è comunque al sicuro nella cache locale.`);
-    } finally {
-      setIsSaving(false);
+  const handleRequestClose = useCallback(() => {
+    if (hasUnsavedChanges) {
+      setShowUnsavedCloseConfirm(true);
+      setShowDeleteConfirm(false);
+      return;
     }
-  }, [title, isSaving, type, pillar, status, hook, scriptBody, caption, callToAction, scheduledFor, internalNotes, carouselData, coverData, storyData, contentToEdit, initialData, updateContent, createContent, onClose, draftStorageKey, showError]);
+    onClose();
+  }, [hasUnsavedChanges, onClose]);
 
-  // Scorciatoia da tastiera: Cmd+S / Ctrl+S per salvare, Esc per chiudere focus
+  // Scorciatoie da tastiera: Cmd+S/Ctrl+S salva senza chiudere, Esc chiude focus o drawer, Spazio play/pausa teleprompter
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        handleSave();
+        void handleSave({ closeAfterSave: false });
+        return;
       }
+
       if (e.key === 'Escape') {
         if (isFocusMode) {
           setIsTeleprompterActive(false);
           setIsFocusMode(false);
+          return;
+        }
+        if (showUnsavedCloseConfirm) {
+          setShowUnsavedCloseConfirm(false);
+          return;
+        }
+        if (showDeleteConfirm) {
+          setShowDeleteConfirm(false);
+          return;
+        }
+        if (!isCarouselStudioOpen && !isCoverStudioOpen && !isStoryStudioOpen) {
+          handleRequestClose();
+        }
+        return;
+      }
+
+      if (e.code === 'Space' && isFocusMode) {
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag !== 'TEXTAREA' && activeTag !== 'INPUT') {
+          e.preventDefault();
+          setIsTeleprompterActive((prev) => !prev);
         }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isFocusMode, handleSave]);
+  }, [
+    isOpen,
+    isFocusMode,
+    showUnsavedCloseConfirm,
+    showDeleteConfirm,
+    isCarouselStudioOpen,
+    isCoverStudioOpen,
+    isStoryStudioOpen,
+    handleSave,
+    handleRequestClose,
+  ]);
 
   if (!isOpen) return null;
 
@@ -631,6 +880,48 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
     setCopiedCaption(true);
     showSuccess('Didascalia copiata negli appunti!');
     setTimeout(() => setCopiedCaption(false), 2000);
+  };
+
+  // Ponte Hook + Caption + CTA per Instagram (evita duplicazioni)
+  const buildFullInstagramPost = (): string => {
+    const parts: string[] = [];
+    const cleanHook = hook.trim();
+    const cleanCaption = caption.trim();
+    const cleanCta = callToAction.trim();
+
+    if (cleanHook && !cleanCaption.toLowerCase().includes(cleanHook.toLowerCase())) {
+      parts.push(cleanHook);
+    }
+    if (cleanCaption) {
+      parts.push(cleanCaption);
+    }
+    if (cleanCta && !cleanCaption.toLowerCase().includes(cleanCta.toLowerCase())) {
+      parts.push(cleanCta);
+    }
+    return parts.join('\n\n');
+  };
+
+  const handleComposeCaptionFromHookCta = () => {
+    const composed = buildFullInstagramPost();
+    if (!composed) return;
+    setCaption(composed);
+    showSuccess('Hook e CTA integrati nella Didascalia!');
+  };
+
+  const handleCopyFullInstagramPost = () => {
+    const fullText = buildFullInstagramPost();
+    if (!fullText) return;
+    navigator.clipboard.writeText(fullText);
+    setCopiedFullPost(true);
+    showSuccess('Post completo (Hook + Caption + CTA) copiato per Instagram!');
+    setTimeout(() => setCopiedFullPost(false), 2000);
+  };
+
+  const handleSetQuickSchedule = (daysOffset: 0 | 1) => {
+    const target = new Date();
+    target.setDate(target.getDate() + daysOffset);
+    target.setHours(18, 0, 0, 0);
+    setScheduledFor(formatLocalDateTimeInput(target));
   };
 
   const handleCopyScript = () => {
@@ -686,122 +977,187 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
       className="fixed inset-0 z-50 bg-slate-950 flex flex-col h-screen w-screen overflow-hidden animate-in fade-in duration-150"
       onClick={(e) => e.stopPropagation()}
     >
-      {/* ─── 1. TOP HEADER STUDIO (FIXED HEIGHT) ─── */}
-      <header className="h-16 px-6 bg-slate-900 border-b border-slate-800 flex items-center justify-between shrink-0 z-20">
-        <div className="flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-2xl bg-purple-500/15 text-purple-400 border border-purple-500/30 flex items-center justify-center shadow-md shadow-purple-500/10 text-base">
-            {type === 'story' ? '📱' : type === 'carousel' ? '📑' : type === 'post' ? '🖼️' : <Video className="w-5 h-5" />}
+      {/* ─── 1. TOP HEADER STUDIO (UNICA BARRA AZIONI PULITA) ─── */}
+      <header className="h-15 px-5 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0 z-20">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-purple-500/15 text-purple-400 border border-purple-500/30 flex items-center justify-center shadow-sm text-base shrink-0">
+            {type === 'story' ? '📱' : type === 'carousel' ? '📑' : type === 'post' ? '🖼️' : <Video className="w-4 h-4" />}
           </div>
-          <div>
-            <h2 className="text-base font-black text-white flex items-center gap-2">
-              {mode === 'edit' ? 'Modifica Contenuto' : 'Nuovo Contenuto Instagram'}
-              <span className="text-xs font-semibold text-slate-400 font-mono">
-                • {type === 'story' ? 'Story Studio' : type === 'carousel' ? 'Carousel Studio' : 'Creator Studio'}
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-black text-white flex items-center gap-2 flex-wrap">
+              <span className="truncate">
+                {isEditSession ? 'Modifica Contenuto' : 'Nuovo Contenuto'}
               </span>
               {(contentToEdit?.origin_inbox_id || initialData?.origin_inbox_id) && (
                 <span className="text-[10px] font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20">
-                  Da Inbox AI ✨
+                  Da Inbox AI
                 </span>
               )}
+              {hasUnsavedChanges ? (
+                <span className="text-[10px] font-mono font-bold text-amber-300 bg-amber-500/15 px-2 py-0.5 rounded-full border border-amber-500/30 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                  Non salvato
+                </span>
+              ) : lastSavedAt ? (
+                <span className="text-[10px] font-mono font-semibold text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/25 flex items-center gap-1">
+                  <Check className="w-2.5 h-2.5" />
+                  Salvato alle {lastSavedAt}
+                </span>
+              ) : null}
             </h2>
-            <p className="text-xs text-slate-400 hidden sm:block">
-              {type === 'story'
-                ? 'Sequenza Instagram Stories 1080×1920 (9:16) con scene, sticker e Story Studio'
-                : type === 'carousel'
-                ? 'Carosello Instagram 1080×1350 (4:5) con slide, cover e Carousel Studio'
-                : type === 'post'
-                ? 'Post singolo feed Instagram 1080×1350 (4:5) con copy e caption'
-                : 'Ambiente a schermo intero con tab intelligenti per Script, Didascalia e Teleprompter'}
-            </p>
           </div>
         </div>
 
         {/* HEADER ACTIONS */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 shrink-0">
           {type === 'carousel' ? (
             <button
               type="button"
               onClick={() => handleOpenContentStudio('carousel')}
               title="Apri Carousel Studio a Schermo Intero"
-              className="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-sm shadow-amber-500/10"
+              className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
-              <span>Apri Studio Carosello</span>
+              <span>Studio Carosello</span>
             </button>
           ) : type === 'story' ? (
             <button
               type="button"
               onClick={() => handleOpenContentStudio('story')}
               title="Apri Story Studio a Schermo Intero"
-              className="px-3 py-2 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-purple-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-sm shadow-purple-500/10"
+              className="px-3 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-purple-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
             >
               <Maximize2 className="w-3.5 h-3.5 text-purple-400" />
-              <span>Apri Story Studio</span>
+              <span>Story Studio</span>
             </button>
           ) : type === 'reel' ? (
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setIsCoverStudioOpen(true)}
-                title="Apri Cover Studio a Schermo Intero"
-                className="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-sm shadow-amber-500/10"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                <span>Apri Cover Studio</span>
-              </button>
+              {contentToEdit && onOpenReelAudit && (
+                <button
+                  type="button"
+                  onClick={() => onOpenReelAudit(contentToEdit)}
+                  title="Analizza questo Reel su Solo Video / Solo Audio / Solo Testo"
+                  className="px-2.5 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <Target className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="hidden md:inline">Audit 3-Livelli</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleOpenContentStudio('reel')}
                 title="Apri Modalità Focus / Teleprompter a Schermo Intero"
-                className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                className="px-3 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800 border border-slate-700 text-slate-200 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Maximize2 className="w-3.5 h-3.5 text-purple-400" />
                 <span>Teleprompter</span>
               </button>
             </div>
-          ) : type === 'post' ? (
-            <button
-              type="button"
-              onClick={() => setIsCoverStudioOpen(true)}
-              title="Apri Cover Studio a Schermo Intero"
-              className="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shadow-sm shadow-amber-500/10"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              <span>Apri Cover Studio</span>
-            </button>
           ) : null}
 
-          {contentToEdit && (
-            <button
-              type="button"
-              onClick={handleDelete}
-              title="Elimina contenuto"
-              className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 border border-transparent hover:border-rose-500/30 transition cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
+          {/* ELIMINA CON CONFERMA INLINE */}
+          {isEditSession && (
+            showDeleteConfirm ? (
+              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-950/80 border border-rose-500/50">
+                <span className="text-[11px] font-semibold text-rose-200">Eliminare?</span>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setShowDeleteConfirm(false)}
+                  className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold cursor-pointer"
+                >
+                  Annulla
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => void handleConfirmDelete()}
+                  className="px-2 py-0.5 rounded-lg bg-rose-500 hover:bg-rose-400 disabled:opacity-50 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  {isDeleting ? '...' : 'Conferma'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDeleteConfirm(true);
+                  setShowUnsavedCloseConfirm(false);
+                }}
+                title="Elimina contenuto"
+                className="p-2 rounded-xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 border border-transparent hover:border-rose-500/30 transition cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )
           )}
 
+          {/* SALVA SENZA CHIUDERE */}
           <button
             type="button"
-            onClick={() => handleSave()}
-            disabled={!title.trim() || isSaving}
-            className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-amber-500/20 disabled:opacity-50 transition cursor-pointer"
+            onClick={() => void handleSave({ closeAfterSave: false })}
+            disabled={!title.trim() || isSaving || (!hasUnsavedChanges && isEditSession)}
+            title="Salva e continua a modificare (⌘S)"
+            className="hidden sm:flex px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 border border-slate-700 text-xs font-bold items-center gap-1.5 transition cursor-pointer"
           >
-            <Save className="w-4 h-4" />
-            <span>{isSaving ? 'Salvataggio...' : contentToEdit ? 'Salva Modifiche' : 'Crea Contenuto'}</span>
+            <Save className="w-3.5 h-3.5 text-amber-400" />
+            <span>{isSaving ? 'Salvo...' : 'Salva'}</span>
+          </button>
+
+          {/* SALVA E CHIUDI */}
+          <button
+            type="button"
+            onClick={() => void handleSave({ closeAfterSave: true })}
+            disabled={!title.trim() || isSaving}
+            className="px-3.5 py-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-xl text-xs flex items-center gap-1.5 shadow-lg shadow-amber-500/20 disabled:opacity-50 transition cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>{isSaving ? 'Salvataggio...' : isEditSession ? 'Salva e Chiudi' : 'Crea Contenuto'}</span>
           </button>
 
           <button
             type="button"
-            onClick={onClose}
-            title="Chiudi editor"
+            onClick={handleRequestClose}
+            title="Chiudi editor (Esc)"
             className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent hover:border-slate-700 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
       </header>
+
+      {/* BANNER PROTEZIONE CHIUSURA CON MODIFICHE NON SALVATE */}
+      {showUnsavedCloseConfirm && (
+        <div className="px-5 py-2.5 bg-amber-950/80 border-b border-amber-500/40 flex flex-wrap items-center justify-between gap-3 shrink-0 z-20">
+          <span className="text-xs font-semibold text-amber-200">
+            Hai modifiche non salvate. Vuoi salvarle prima di uscire?
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowUnsavedCloseConfirm(false)}
+              className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+            >
+              Resta qui
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold cursor-pointer"
+            >
+              Esci senza salvare
+            </button>
+            <button
+              type="button"
+              disabled={!title.trim() || isSaving}
+              onClick={() => void handleSave({ closeAfterSave: true })}
+              className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-950 text-xs font-black cursor-pointer"
+            >
+              Salva e chiudi
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ─── 2. MAIN WORKSPACE (FLEX-1, ZERO OVERFLOW OUTSIDE) ─── */}
       <main className="flex-1 min-h-0 p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 overflow-hidden">
@@ -877,31 +1233,35 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
             </div>
           </div>
 
-          {/* SEZIONE 2: COPY GENERALE (CAPTION & FEED) - SOLO PER REEL E POST */}
+          {/* SEZIONE 2: COPY GENERALE (HOOK & CTA) - SOLO PER REEL E POST */}
           {type !== 'carousel' && type !== 'story' && (
             <div className="space-y-3 p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800/90 shadow-sm animate-fadeIn">
-              <div className="space-y-1">
-                <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
-                  Copy Generale
-                </span>
-                <p className="text-[11px] text-slate-400 leading-snug">
-                  Questi campi definiscono l'introduzione (hook) e la CTA della didascalia.
-                </p>
-              </div>
+              <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block">
+                Hook & Call to Action
+              </span>
 
-              {/* HOOK CAPTION & FEED */}
+              {/* HOOK */}
               <div className="space-y-1.5 p-3 rounded-xl bg-amber-500/5 border border-amber-500/25">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-black text-amber-300 flex items-center gap-1.5">
                     <Flame className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Hook Caption & Feed</span>
+                    <span>{type === 'reel' ? 'Hook Apertura (primi 3s)' : 'Hook Didascalia'}</span>
                   </label>
-                  <span className="text-[10px] text-amber-400/80 font-mono">Didascalia</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowHookTemplates((prev) => !prev)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-[10px] font-semibold text-amber-300 transition cursor-pointer"
+                  >
+                    <Sparkles className="w-2.5 h-2.5" />
+                    <span>Template</span>
+                    {showHookTemplates ? (
+                      <ChevronUp className="w-2.5 h-2.5" />
+                    ) : (
+                      <ChevronDown className="w-2.5 h-2.5" />
+                    )}
+                  </button>
                 </div>
-                <p className="text-[10px] text-slate-400 leading-tight">
-                  Introduzione del contenuto usata nella caption/feed. È separata dalla copertina grafica del carosello.
-                </p>
-                
+
                 <textarea
                   rows={2}
                   value={hook}
@@ -910,46 +1270,38 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
                   className="w-full px-3 py-2 bg-slate-950 border border-amber-500/30 rounded-xl text-xs text-amber-100 placeholder-amber-500/30 focus:outline-none focus:border-amber-400 resize-none font-medium leading-relaxed shadow-inner"
                 />
 
-                {/* QUICK HOOK TEMPLATES */}
-                {!hook && (
-                  <div className="pt-1">
-                    <span className="text-[10px] font-bold text-slate-500 block mb-1">
-                      💡 Suggerimenti per l'Hook:
-                    </span>
-                    <div className="space-y-1">
-                      {QUICK_HOOK_TEMPLATES.map((tmpl, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setHook(tmpl)}
-                          className="w-full text-left p-1.5 rounded-lg bg-slate-950/60 hover:bg-slate-900 border border-slate-800 text-[11px] text-slate-400 hover:text-amber-300 truncate transition cursor-pointer"
-                        >
-                          • {tmpl}
-                        </button>
-                      ))}
-                    </div>
+                {/* QUICK HOOK TEMPLATES COLLASSABILI */}
+                {showHookTemplates && (
+                  <div className="pt-1 space-y-1">
+                    {QUICK_HOOK_TEMPLATES.map((tmpl, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setHook(tmpl);
+                          setShowHookTemplates(false);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-950/80 hover:bg-slate-900 border border-slate-800 hover:border-amber-500/35 text-[11px] text-slate-300 hover:text-amber-300 truncate transition cursor-pointer"
+                      >
+                        • {tmpl}
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
 
-              {/* CTA CAPTION */}
+              {/* CTA */}
               <div className="space-y-1.5 p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/25">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
-                    <Share2 className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>CTA Caption</span>
-                  </label>
-                  <span className="text-[10px] text-emerald-400/80 font-mono">Didascalia</span>
-                </div>
-                <p className="text-[10px] text-slate-400 leading-tight">
-                  Invito all’azione della didascalia.
-                </p>
+                <label className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                  <Share2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Call to Action</span>
+                </label>
 
                 <input
                   type="text"
                   value={callToAction}
                   onChange={(e) => setCallToAction(e.target.value)}
-                  placeholder="es. Salva il Reel e commenta 'STACCO' per ricevere la scheda completa in DM"
+                  placeholder="es. Salva il Reel e commenta 'STACCO' per ricevere la scheda in DM"
                   className="w-full px-3 py-2 bg-slate-950 border border-emerald-500/30 rounded-xl text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-medium"
                 />
               </div>
@@ -963,7 +1315,33 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
               Organizzazione
             </span>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {/* FASE PIPELINE (6 STEP ALLINEATI ALLA BOARD) */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold text-slate-400 block">
+                Fase Pipeline
+              </label>
+              <div className="grid grid-cols-3 gap-1.5">
+                {PIPELINE_STATUS_STEPS.map((step) => {
+                  const isActive = status === step.value;
+                  return (
+                    <button
+                      key={step.value}
+                      type="button"
+                      onClick={() => setStatus(step.value)}
+                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer truncate ${
+                        isActive
+                          ? step.activeClass
+                          : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                      }`}
+                    >
+                      {step.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5">
               {/* PILASTRO */}
               <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-400">Pilastro Editoriale</label>
@@ -981,29 +1359,40 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
                 </div>
               </div>
 
-              {/* FASE PIPELINE */}
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold text-slate-400">Fase Pipeline</label>
-                <div className="relative">
-                  <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as ContentStatus)}
-                    className="w-full pl-2.5 pr-7 py-2 bg-slate-950 border border-slate-700/80 rounded-xl text-xs text-white focus:outline-none focus:border-amber-500 font-medium appearance-none cursor-pointer"
-                  >
-                    {CONTENT_STATUSES.map((s) => (
-                      <option key={s.value} value={s.value}>{s.label}</option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              {/* DATA PROGRAMMATA + SCORCIATOIE RAPIDE */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
+                    <Calendar className="w-3 h-3 text-amber-400" />
+                    <span>Data / Ora Pubblicazione</span>
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleSetQuickSchedule(0)}
+                      className="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-[10px] font-semibold text-slate-300 hover:text-amber-300 transition cursor-pointer"
+                    >
+                      Oggi 18:00
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSetQuickSchedule(1)}
+                      className="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-[10px] font-semibold text-slate-300 hover:text-amber-300 transition cursor-pointer"
+                    >
+                      Domani 18:00
+                    </button>
+                    {scheduledFor && (
+                      <button
+                        type="button"
+                        onClick={() => setScheduledFor('')}
+                        className="p-0.5 rounded-md text-slate-500 hover:text-rose-400 transition cursor-pointer"
+                        title="Rimuovi data programmata"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-
-              {/* DATA PROGRAMMATA */}
-              <div className="space-y-1 sm:col-span-2">
-                <label className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
-                  <Calendar className="w-3 h-3 text-amber-400" />
-                  <span>Data / Ora Pubblicazione</span>
-                </label>
                 <input
                   type="datetime-local"
                   value={scheduledFor}
@@ -1013,7 +1402,7 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
               </div>
 
               {/* NOTE INTERNE */}
-              <div className="space-y-1 sm:col-span-2">
+              <div className="space-y-1">
                 <label className="text-[11px] font-bold text-slate-400 flex items-center gap-1">
                   <Layers className="w-3 h-3 text-slate-400" />
                   <span>Note Interne</span>
@@ -1049,6 +1438,7 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
                   storySequence={storyData}
                   onChange={(updated) => {
                     setStoryData(updated);
+                    setGraphicsDirty(true);
                   }}
                   onOpenFullscreenStudio={(storyIdx = 0) => {
                     handleOpenContentStudio('story', storyIdx);
@@ -1074,10 +1464,11 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
               >
                 <CarouselStructuredEditor
                   carousel={
-                    carouselData || createEmptyCarousel(contentToEdit?.id)
+                    carouselData || createEmptyCarousel(effectiveContentId || undefined)
                   }
                   onChange={(updated) => {
                     setCarouselData(updated);
+                    setGraphicsDirty(true);
                   }}
                   onOpenFullscreenStudio={(slideIdx = 0, targetField?: string) => {
                     handleOpenContentStudio('carousel', slideIdx, targetField);
@@ -1096,6 +1487,26 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
           ) : (
             /* ─── VISTA REEL / POST CON TAB BAR DINAMICA ─── */
             <>
+              {/* PROMEMORIA FOCUS COMUNICATIVO UNICO DEL MESE */}
+              {monthlyFocus && (
+                <div className="px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/35 flex items-center justify-between gap-2 text-xs shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Target className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="font-mono text-[10px] font-bold uppercase text-amber-400 shrink-0">
+                      Focus Mese:
+                    </span>
+                    <span className="font-bold text-white truncate">
+                      {monthlyFocus.element_label}
+                    </span>
+                    {monthlyFocus.action_rule && (
+                      <span className="hidden md:inline text-slate-300 truncate">
+                        — {monthlyFocus.action_rule}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* TAB BAR SUPERIORE */}
               <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900/90 border border-slate-800 p-1.5 rounded-2xl shrink-0">
                 {/* TABS SELECTOR IN BASE AL FORMATO */}
@@ -1390,7 +1801,7 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
                       value={scriptBody}
                       onChange={(e) => setScriptBody(e.target.value)}
                       placeholder="1. Gancio iniziale: Attira l'attenzione nei primi 3 secondi...&#10;2. Spiegazione tecnica del problema...&#10;3. Correzione biomeccanica pratica...&#10;4. Invito all'azione finale..."
-                      className={`w-full h-full min-h-0 px-4 py-3.5 bg-slate-950/95 border border-slate-700/90 focus:border-purple-500 rounded-xl text-slate-100 placeholder-slate-600 focus:outline-none resize-none editor-scrollbar shadow-inner ${
+                      className={`w-full h-full min-h-0 px-5 py-4 bg-slate-950/95 border border-slate-700/90 focus:border-purple-500 rounded-xl text-slate-100 placeholder-slate-600 focus:outline-none resize-none editor-scrollbar shadow-inner ${
                         fontFamily === 'mono' ? 'font-mono' : 'font-sans'
                       } ${FONT_SIZE_CLASSES[fontSize].editor}`}
                     />
@@ -1403,22 +1814,69 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
           {activeTab === 'caption' && (
             <div className="flex-1 min-h-0 flex flex-col bg-slate-900/60 border border-slate-800 rounded-2xl p-4 shadow-inner space-y-3 relative">
               
-              {/* SUB-HEADER CAPTION CON HASHTAG & EMOJI RAPIDI */}
+              {/* SUB-HEADER CAPTION CON PONTE HOOK/CTA, HASHTAG & EMOJI RAPIDI */}
               <div className="space-y-2 pb-2 border-b border-slate-800/80 shrink-0">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-xs font-bold text-slate-300">Didascalia Feed Instagram:</span>
                     {captionWords > 0 && (
                       <span className="text-[10px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded-md border border-slate-800">
-                        {captionWords} parole • {caption.length} caratteri
+                        {captionWords} parole • {caption.length} car.
                       </span>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-slate-500 font-bold flex items-center gap-1">
-                      <Smile className="w-3 h-3 text-amber-400" /> Emoji:
+                  {/* PONTE RAPIDO HOOK + CTA -> CAPTION & COPIA IG */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {(hook.trim() || callToAction.trim()) && (
+                      <button
+                        type="button"
+                        onClick={handleComposeCaptionFromHookCta}
+                        title="Inserisce automaticamente Hook in apertura e CTA in chiusura nella didascalia"
+                        className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-[11px] font-bold text-amber-300 flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <Sparkles className="w-3 h-3 text-amber-400" />
+                        <span>Inserisci Hook & CTA</span>
+                      </button>
+                    )}
+                    {(hook.trim() || caption.trim() || callToAction.trim()) && (
+                      <button
+                        type="button"
+                        onClick={handleCopyFullInstagramPost}
+                        title="Copia Hook + Didascalia + CTA già formattati per Instagram"
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[11px] font-bold text-emerald-300 flex items-center gap-1 transition cursor-pointer"
+                      >
+                        {copiedFullPost ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3 text-emerald-400" />
+                        )}
+                        <span>{copiedFullPost ? 'Copiato IG!' : 'Copia completo IG'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* HASHTAG & EMOJI RAPIDI */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[10px] font-bold text-slate-500 flex items-center gap-1">
+                      <Hash className="w-3 h-3 text-blue-400" /> Hashtag:
                     </span>
+                    {POPULAR_FITNESS_HASHTAGS.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => handleInsertHashtag(tag)}
+                        className="px-2 py-0.5 rounded-md bg-slate-950 hover:bg-blue-500/20 text-slate-400 hover:text-blue-300 border border-slate-800 text-[10px] font-mono transition cursor-pointer"
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-0.5">
+                    <Smile className="w-3 h-3 text-amber-400 mr-0.5" />
                     {COMMON_EMOJIS.map((emoji) => (
                       <button
                         key={emoji}
@@ -1430,23 +1888,6 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
                       </button>
                     ))}
                   </div>
-                </div>
-
-                {/* HASHTAG CLOUD RAPIDA */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[10px] font-bold text-slate-500 flex items-center gap-1">
-                    <Hash className="w-3 h-3 text-blue-400" /> Hashtag rapidi:
-                  </span>
-                  {POPULAR_FITNESS_HASHTAGS.map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => handleInsertHashtag(tag)}
-                      className="px-2 py-0.5 rounded-md bg-slate-950 hover:bg-blue-500/20 text-slate-400 hover:text-blue-300 border border-slate-800 text-[10px] font-mono transition cursor-pointer"
-                    >
-                      {tag}
-                    </button>
-                  ))}
                 </div>
               </div>
 
@@ -1487,7 +1928,7 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
                       value={caption}
                       onChange={(e) => setCaption(e.target.value)}
                       placeholder="Scrivi qui il testo completo della didascalia da pubblicare su Instagram:&#10;&#10;• Gancio iniziale accattivante&#10;• Spiegazione approfondita del concetto&#10;• Punti chiave pratici&#10;• Invito all'azione (CTA) finale&#10;• Hashtag pertinenti..."
-                      className={`w-full h-full min-h-0 px-4 py-3.5 bg-slate-950/95 border border-slate-700/90 focus:border-blue-500 rounded-xl text-slate-100 placeholder-slate-600 focus:outline-none resize-none editor-scrollbar shadow-inner ${
+                      className={`w-full h-full min-h-0 px-5 py-4 bg-slate-950/95 border border-slate-700/90 focus:border-blue-500 rounded-xl text-slate-100 placeholder-slate-600 focus:outline-none resize-none editor-scrollbar shadow-inner ${
                         fontFamily === 'mono' ? 'font-mono' : 'font-sans'
                       } ${FONT_SIZE_CLASSES[fontSize].editor}`}
                     />
@@ -1543,19 +1984,31 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
                         </label>
                         <span className="text-[10px] font-mono text-slate-400">{captionWords} parole</span>
                       </div>
-                      {scriptBody && !caption && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCaption(scriptBody);
-                            showSuccess('Testo copiato da Script a Didascalia!');
-                          }}
-                          className="px-2 py-0.5 rounded-md bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/40 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
-                        >
-                          <Copy className="w-3 h-3" />
-                          <span>Usa da Script</span>
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1.5">
+                        {(hook.trim() || callToAction.trim()) && (
+                          <button
+                            type="button"
+                            onClick={handleComposeCaptionFromHookCta}
+                            className="px-2 py-0.5 rounded-md bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                          >
+                            <Sparkles className="w-2.5 h-2.5" />
+                            <span>+ Hook & CTA</span>
+                          </button>
+                        )}
+                        {scriptBody && !caption && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCaption(scriptBody);
+                              showSuccess('Testo copiato da Script a Didascalia!');
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/40 text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>Usa da Script</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <textarea
                       value={caption}
@@ -1597,38 +2050,21 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
     </div>
   </main>
 
-      {/* ─── 3. BOTTOM FOOTER BAR (FIXED HEIGHT) ─── */}
-      <footer className="h-14 px-6 bg-slate-900/95 border-t border-slate-800 flex items-center justify-between shrink-0 z-20 backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl text-xs transition cursor-pointer"
-          >
-            Chiudi / Annulla
-          </button>
-          {contentToEdit && (
-            <button
-              type="button"
-              onClick={handleDelete}
-              className="px-3.5 py-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 border border-rose-500/30 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Elimina Contenuto</span>
-            </button>
-          )}
-        </div>
-
+      {/* ─── 3. STATUS BAR COMPATTA (NESSUN PULSANTE DUPLICATO) ─── */}
+      <footer className="h-8 px-5 bg-slate-900/90 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono text-slate-500 shrink-0 z-20">
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => handleSave()}
-            disabled={!title.trim() || isSaving}
-            className="px-6 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-amber-500/20 disabled:opacity-50 transition cursor-pointer"
-          >
-            <Save className="w-4 h-4" />
-            {isSaving ? 'Salvataggio...' : contentToEdit ? 'Salva Modifiche' : 'Crea Contenuto'}
-          </button>
+          <span>⌘S Salva</span>
+          <span className="text-slate-700">•</span>
+          <span>Esc Chiudi</span>
+        </div>
+        <div className="flex items-center gap-2">
+          {hasUnsavedChanges ? (
+            <span className="text-amber-400/90">Modifiche non salvate (bozza locale protetta)</span>
+          ) : lastSavedAt ? (
+            <span className="text-emerald-400/90">Tutte le modifiche salvate alle {lastSavedAt}</span>
+          ) : (
+            <span>Pronto</span>
+          )}
         </div>
       </footer>
 
@@ -1679,25 +2115,23 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
                   <span>{isTeleprompterActive ? 'Pausa' : 'Auto-Scroll'}</span>
                 </button>
 
-                {/* Velocità Scroll */}
-                {isTeleprompterActive && (
-                  <div className="flex items-center gap-1 px-1">
-                    {([1, 2, 3] as const).map((spd) => (
-                      <button
-                        key={spd}
-                        type="button"
-                        onClick={() => setScrollSpeed(spd)}
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition ${
-                          scrollSpeed === spd
-                            ? 'bg-purple-500 text-white'
-                            : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        {spd}x
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {/* Velocità Scroll sempre regolabile */}
+                <div className="flex items-center gap-1 px-1">
+                  {([1, 2, 3] as const).map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => setScrollSpeed(spd)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer transition ${
+                        scrollSpeed === spd
+                          ? 'bg-purple-500 text-white'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  ))}
+                </div>
 
                 {/* Reset scroll */}
                 <button
@@ -1768,6 +2202,22 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
             ref={focusScrollContainerRef}
             className="flex-1 overflow-y-auto max-w-4xl mx-auto w-full py-8 px-4 sm:px-8 editor-scrollbar min-h-0"
           >
+            {/* Focus Unico del Mese nel Teleprompter */}
+            {monthlyFocus && (
+              <div className="mb-4 px-4 py-2.5 rounded-2xl bg-amber-500/15 border border-amber-400/40 flex items-center gap-2.5 text-xs text-amber-200">
+                <Target className="w-4 h-4 text-amber-400 shrink-0" />
+                <div className="min-w-0">
+                  <span className="font-black uppercase tracking-wider text-amber-300 mr-1.5">
+                    Focus Unico del Mese:
+                  </span>
+                  <span className="font-bold text-white">{monthlyFocus.element_label}</span>
+                  {monthlyFocus.action_rule && (
+                    <span className="text-amber-100/90"> — {monthlyFocus.action_rule}</span>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Hook promemoria in alto */}
             {hook && (
               <div className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200">
@@ -1813,7 +2263,7 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
 
           {/* FOCUS FOOTER RAPIDO */}
           <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-500 max-w-4xl mx-auto w-full shrink-0">
-            <span className="font-mono">Tip: Modifica il testo in tempo reale o premi Auto-Scroll per leggere a ritmo naturale</span>
+            <span className="font-mono">Tip: Premi Spazio (fuori dal testo) per Play/Pausa • Esc per uscire</span>
             <button
               type="button"
               onClick={() => {
@@ -1861,6 +2311,7 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
               initialTargetField={carouselStudioTargetField}
               onSaveCarousel={(updatedCarousel) => {
                 setCarouselData(updatedCarousel);
+                setGraphicsDirty(true);
               }}
             />
           </React.Suspense>
@@ -1894,8 +2345,10 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
               }}
               onSaveCover={(updatedCover) => {
                 setCoverData(updatedCover);
-                if (contentToEdit?.id) {
-                  void updateContent(contentToEdit.id, { cover_data: updatedCover });
+                if (effectiveContentId) {
+                  void updateContent(effectiveContentId, { cover_data: updatedCover });
+                } else {
+                  setGraphicsDirty(true);
                 }
               }}
             />
@@ -1922,6 +2375,7 @@ export const ContentDrawerEditor: React.FC<ContentDrawerEditorProps> = ({
               storySequence={storyData || createDefaultStorySequence(title)}
               onSaveSequence={(updatedSeq) => {
                 setStoryData(updatedSeq);
+                setGraphicsDirty(true);
               }}
               initialStoryIndex={storyStudioInitialIndex}
               contentTitle={title}

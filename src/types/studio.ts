@@ -1,15 +1,4 @@
-export type StudioTab =
-  | 'dashboard'
-  | 'inbox'
-  | 'pipeline'
-  | 'calendar'
-  | 'library'
-  | 'reel_studio'
-  | 'carousel_studio'
-  | 'story_studio'
-  | 'cover_studio'
-  | 'brand_kit'
-  | 'analytics';
+export type StudioTab = 'dashboard' | 'focus' | 'pipeline' | 'brand_kit';
 
 export type StudioFormatFilter = 'all' | 'reel' | 'story' | 'carousel' | 'post';
 

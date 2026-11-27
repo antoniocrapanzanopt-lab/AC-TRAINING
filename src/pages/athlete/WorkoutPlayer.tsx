@@ -44,6 +44,7 @@ import {
 } from '../../utils/weightParser';
 import {
   initOrResumeAudioContext,
+  playCountdownBeep,
   playRestCompleteTone,
   isRestAudioEnabled,
 } from '../../utils/soundEffects';
@@ -155,8 +156,12 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
 
   const isCircuitMode = circuitConfig.isCircuit;
   const [currentRound, setCurrentRound] = useState(1);
+  const [extraRounds, setExtraRounds] = useState(0);
+  const effectiveTotalRounds = circuitConfig.totalRounds + extraRounds;
   const [isRoundRestActive, setIsRoundRestActive] = useState(false);
   const roundRestEndRef = useRef<number | null>(null);
+  const lastRoundRestBeepSecRef = useRef<number | null>(null);
+  const lastRestBeepSecRef = useRef<number | null>(null);
   const [roundRestRemaining, setRoundRestRemaining] = useState<number | null>(null);
 
   const [activeExerciseModalIndex, setActiveExerciseModalIndex] = useState<number | null>(null);
@@ -453,18 +458,31 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
     };
   }, [isTimerRunning]);
 
-  // Cronometro Recupero Tra Serie (Risolto: Non si interrompe mai al cambio esercizio o scrolling)
+  // Cronometro Recupero Tra Serie (con countdown acustico 3-2-1 prima della ripartenza)
   useEffect(() => {
     const checkTimer = () => {
       if (!restEndTimestampRef.current) {
+        lastRestBeepSecRef.current = null;
         setRestTimer((prev) => (prev !== null ? null : prev));
         return;
       }
       const remaining = Math.max(0, Math.ceil((restEndTimestampRef.current - Date.now()) / 1000));
       if (remaining > 0) {
+        if (remaining <= 3 && lastRestBeepSecRef.current !== remaining) {
+          lastRestBeepSecRef.current = remaining;
+          if (isRestAudioEnabled()) {
+            playCountdownBeep(remaining === 1 ? 880 : 660, 0.09);
+          }
+          if (navigator.vibrate) {
+            navigator.vibrate(35);
+          }
+        } else if (remaining > 3) {
+          lastRestBeepSecRef.current = null;
+        }
         setRestTimer(remaining);
       } else {
         restEndTimestampRef.current = null;
+        lastRestBeepSecRef.current = null;
         setRestTimer(null);
         if (isRestAudioEnabled()) {
           playRestCompleteTone();
@@ -475,7 +493,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       }
     };
 
-    const interval = setInterval(checkTimer, 300);
+    const interval = setInterval(checkTimer, 150);
 
     const handleVisibilityOrFocus = () => {
       if (!document.hidden) {
@@ -620,7 +638,9 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
           }
         }
         if (!isCircuitMode) {
+          initOrResumeAudioContext();
           const safeRest = restSeconds > 0 ? restSeconds : 90;
+          lastRestBeepSecRef.current = null;
           restEndTimestampRef.current = Date.now() + safeRest * 1000;
           setTotalRestSeconds(safeRest);
           setRestTimer(safeRest);
@@ -636,6 +656,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   const handleSkipRest = useCallback(() => {
     setRestTimer(null);
     restEndTimestampRef.current = null;
+    lastRestBeepSecRef.current = null;
   }, []);
 
   const handleAddRestTime = useCallback((seconds: number) => {
@@ -653,19 +674,32 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
     scheduleAutosave(false);
   }, [scheduleAutosave]);
 
-  // \u2500\u2500 CIRCUITO: Timer recupero tra giri \u2500\u2500
+  // ── CIRCUITO: Timer recupero tra giri (con countdown acustico 3-2-1) ──
   useEffect(() => {
     if (!isCircuitMode) return;
     const interval = setInterval(() => {
       if (!roundRestEndRef.current) {
+        lastRoundRestBeepSecRef.current = null;
         setRoundRestRemaining(null);
         return;
       }
       const rem = Math.max(0, Math.ceil((roundRestEndRef.current - Date.now()) / 1000));
       if (rem > 0) {
+        if (rem <= 3 && lastRoundRestBeepSecRef.current !== rem) {
+          lastRoundRestBeepSecRef.current = rem;
+          if (isRestAudioEnabled()) {
+            playCountdownBeep(rem === 1 ? 880 : 660, 0.09);
+          }
+          if (navigator.vibrate) {
+            navigator.vibrate(40);
+          }
+        } else if (rem > 3) {
+          lastRoundRestBeepSecRef.current = null;
+        }
         setRoundRestRemaining(rem);
       } else {
         roundRestEndRef.current = null;
+        lastRoundRestBeepSecRef.current = null;
         setRoundRestRemaining(null);
         setIsRoundRestActive(false);
         if (isRestAudioEnabled()) playRestCompleteTone();
@@ -675,26 +709,64 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
         setCurrentRound(prev => prev + 1);
         setActiveExerciseModalIndex(0);
       }
-    }, 300);
+    }, 150);
     return () => clearInterval(interval);
   }, [isCircuitMode]);
 
   // Avanza al giro successivo (resetta i completedSets e incrementa currentRound)
   const handleStartNextRound = useCallback(() => {
+    initOrResumeAudioContext();
     setCompletedSets({});
     setCurrentRound(prev => prev + 1);
     setIsRoundRestActive(false);
     roundRestEndRef.current = null;
+    lastRoundRestBeepSecRef.current = null;
     setRoundRestRemaining(null);
     // Riapri il primo esercizio automaticamente
     setActiveExerciseModalIndex(0);
   }, []);
 
-  // Resetta il circuito da capo (Giro 1, cancella serie completate e azzera modale)
+  // Aggiunge tempo al recupero tra giri del circuito (+15s)
+  const handleAddRoundRestTime = useCallback((seconds: number) => {
+    if (!roundRestEndRef.current) return;
+    initOrResumeAudioContext();
+    const newEnd = roundRestEndRef.current + seconds * 1000;
+    roundRestEndRef.current = newEnd;
+    const rem = Math.max(1, Math.ceil((newEnd - Date.now()) / 1000));
+    if (rem > 3) {
+      lastRoundRestBeepSecRef.current = null;
+    }
+    setRoundRestRemaining(rem);
+  }, []);
+
+  // Aggiunge una serie/giro extra a fine circuito (ripetibile a ogni completamento)
+  const handleAddExtraRound = useCallback(() => {
+    initOrResumeAudioContext();
+    setExtraRounds(prev => prev + 1);
+    if (circuitConfig.restBetweenRoundsSec > 0) {
+      lastRoundRestBeepSecRef.current = null;
+      setIsRoundRestActive(true);
+      roundRestEndRef.current = Date.now() + circuitConfig.restBetweenRoundsSec * 1000;
+      setRoundRestRemaining(circuitConfig.restBetweenRoundsSec);
+      if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
+    } else {
+      setCompletedSets({});
+      setCurrentRound(prev => prev + 1);
+      setIsRoundRestActive(false);
+      roundRestEndRef.current = null;
+      lastRoundRestBeepSecRef.current = null;
+      setRoundRestRemaining(null);
+      setActiveExerciseModalIndex(0);
+    }
+  }, [circuitConfig.restBetweenRoundsSec]);
+
+  // Resetta il circuito da capo (Giro 1, cancella serie completate e azzera giri extra)
   const handleResetCircuit = useCallback(() => {
     setCurrentRound(1);
+    setExtraRounds(0);
     setIsRoundRestActive(false);
     roundRestEndRef.current = null;
+    lastRoundRestBeepSecRef.current = null;
     setRoundRestRemaining(null);
     setCompletedSets({});
     setActiveExerciseModalIndex(null);
@@ -712,13 +784,14 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   // Quando il giro si completa, avvia automaticamente il recupero tra giri
   useEffect(() => {
     if (!isCircuitMode || !isCurrentRoundCompleted || isRoundRestActive) return;
-    if (currentRound < circuitConfig.totalRounds) {
+    if (currentRound < effectiveTotalRounds) {
+      lastRoundRestBeepSecRef.current = null;
       setIsRoundRestActive(true);
       roundRestEndRef.current = Date.now() + circuitConfig.restBetweenRoundsSec * 1000;
       setRoundRestRemaining(circuitConfig.restBetweenRoundsSec);
       if (navigator.vibrate) navigator.vibrate([80, 40, 80]);
     }
-  }, [isCircuitMode, isCurrentRoundCompleted, isRoundRestActive, currentRound, circuitConfig]);
+  }, [isCircuitMode, isCurrentRoundCompleted, isRoundRestActive, currentRound, effectiveTotalRounds, circuitConfig.restBetweenRoundsSec]);
 
   const handleOpenFinishFlow = () => {
     setShowQuestionnaireModal(true);
@@ -833,9 +906,18 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
         .map((p, idx) => `[#${idx + 1} Esercizio: ${p.exercise || 'Non specificato'} — Zona: ${p.bodyPart || 'Non specificata'}]`)
         .join('; ');
 
+      const completedRoundsCount = isCircuitMode
+        ? (isCurrentRoundCompleted ? currentRound : Math.max(0, currentRound - 1))
+        : 0;
+      const circuitSummaryNote = isCircuitMode
+        ? ` | Circuito HIIT: ${completedRoundsCount}/${circuitConfig.totalRounds} serie${
+            extraRounds > 0 ? ` (+${extraRounds} extra)` : ''
+          }`
+        : '';
+
       const questionnaireNotes = `Questionario: Fatica ${difficulty}/5, Dolore Articolare ${jointPain}/5, Pump ${pump}/5${
         painDetailsFormatted ? ` — Fastidi: ${painDetailsFormatted}` : ''
-      }`;
+      }${circuitSummaryNote}`;
       const nowIso = new Date().toISOString();
       const startIso = new Date(startTimestampRef.current).toISOString();
       const weekNum = currentWeekNumber;
@@ -1130,58 +1212,126 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       )}
 
       {/* ── BANNER RECUPERO TRA GIRI (CIRCUIT MODE) ─────────────────────── */}
-      {isCircuitMode && isRoundRestActive && roundRestRemaining !== null && roundRestRemaining > 0 && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-40 flex flex-col items-center justify-center gap-6 px-6">
-          <div className="flex flex-col items-center gap-4 text-center">
-            <div className="w-16 h-16 rounded-full bg-purple-500/20 border-2 border-purple-500/60 flex items-center justify-center">
-              <Zap className="w-8 h-8 text-purple-400" />
-            </div>
-            <h2 className="text-2xl font-black text-white">Giro {currentRound} completato! 🔥</h2>
-            <p className="text-slate-300 text-sm">Recupero prima del Giro {currentRound + 1} di {circuitConfig.totalRounds}</p>
-            {/* Cerchio countdown */}
-            <div className="relative w-32 h-32">
-              <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
-                <circle cx="50" cy="50" r="44" fill="none" stroke="rgb(88 28 135 / 0.3)" strokeWidth="8" />
-                <circle
-                  cx="50" cy="50" r="44" fill="none" stroke="rgb(168 85 247)" strokeWidth="8"
-                  strokeLinecap="round"
-                  strokeDasharray={`${2 * Math.PI * 44}`}
-                  strokeDashoffset={`${2 * Math.PI * 44 * (1 - roundRestRemaining / circuitConfig.restBetweenRoundsSec)}`}
-                  className="transition-all duration-300"
-                />
-              </svg>
-              <div className="absolute inset-0 flex items-center justify-center">
-                <span className="text-3xl font-black text-white font-mono">{roundRestRemaining}s</span>
+      {isCircuitMode && isRoundRestActive && roundRestRemaining !== null && roundRestRemaining > 0 && (() => {
+        const isFinalCountdown = roundRestRemaining <= 3;
+        const restDenominator = Math.max(circuitConfig.restBetweenRoundsSec, roundRestRemaining, 1);
+        return (
+          <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-40 flex flex-col items-center justify-center gap-6 px-6">
+            <div className="flex flex-col items-center gap-4 text-center max-w-sm w-full">
+              <div className={`w-16 h-16 rounded-full border-2 flex items-center justify-center transition-colors ${
+                isFinalCountdown
+                  ? 'bg-amber-500/20 border-amber-400 animate-pulse'
+                  : 'bg-purple-500/20 border-purple-500/60'
+              }`}>
+                <Zap className={`w-8 h-8 ${isFinalCountdown ? 'text-amber-400' : 'text-purple-400'}`} />
+              </div>
+              <h2 className="text-2xl font-black text-white">
+                {isFinalCountdown ? 'Preparati! Si riparte...' : `Giro ${currentRound} completato! 🔥`}
+              </h2>
+              <p className="text-slate-300 text-sm">
+                Recupero prima del Giro {currentRound + 1} di {effectiveTotalRounds}
+                {extraRounds > 0 && (
+                  <span className="ml-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/35">
+                    Extra
+                  </span>
+                )}
+              </p>
+              {/* Cerchio countdown */}
+              <div className="relative w-36 h-36">
+                <svg className="w-full h-full -rotate-90" viewBox="0 0 100 100">
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="44"
+                    fill="none"
+                    stroke={isFinalCountdown ? 'rgb(245 158 11 / 0.25)' : 'rgb(88 28 135 / 0.3)'}
+                    strokeWidth="8"
+                  />
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="44"
+                    fill="none"
+                    stroke={isFinalCountdown ? 'rgb(251 191 36)' : 'rgb(168 85 247)'}
+                    strokeWidth="8"
+                    strokeLinecap="round"
+                    strokeDasharray={`${2 * Math.PI * 44}`}
+                    strokeDashoffset={`${2 * Math.PI * 44 * (1 - roundRestRemaining / restDenominator)}`}
+                    className="transition-all duration-200"
+                  />
+                </svg>
+                <div className="absolute inset-0 flex items-center justify-center">
+                  <span
+                    className={`font-black font-mono transition-all ${
+                      isFinalCountdown ? 'text-5xl text-amber-400 scale-110' : 'text-3xl text-white'
+                    }`}
+                  >
+                    {isFinalCountdown ? roundRestRemaining : `${roundRestRemaining}s`}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleStartNextRound}
+                className="w-full px-8 py-3.5 rounded-2xl bg-purple-500 hover:bg-purple-400 text-white font-black text-base shadow-lg shadow-purple-500/30 active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
+              >
+                <Zap className="w-5 h-5" />
+                Inizia Giro {currentRound + 1}
+              </button>
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => handleAddRoundRestTime(15)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-slate-700 cursor-pointer transition-colors"
+                >
+                  +15s recupero
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartNextRound}
+                  className="text-slate-400 hover:text-white text-xs font-bold cursor-pointer"
+                >
+                  Salta recupero
+                </button>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleStartNextRound}
-              className="px-8 py-3.5 rounded-2xl bg-purple-500 hover:bg-purple-400 text-white font-black text-base shadow-lg shadow-purple-500/30 active:scale-95 transition-all cursor-pointer flex items-center gap-2"
-            >
-              <Zap className="w-5 h-5" />
-              Inizia Giro {currentRound + 1}
-            </button>
-            <button type="button" onClick={handleStartNextRound} className="text-slate-400 hover:text-white text-xs font-bold cursor-pointer">Salta recupero</button>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
-      {/* ── BANNER ULTIMO GIRO COMPLETATO (CIRCUIT MODE) ─────────────────── */}
-      {isCircuitMode && isCurrentRoundCompleted && currentRound >= circuitConfig.totalRounds && !isRoundRestActive && isWorkoutStarted && (
-        <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-40 flex flex-col items-center justify-center gap-6 px-6">
-          <div className="flex flex-col items-center gap-4 text-center">
+      {/* ── BANNER FINE CIRCUITO: TERMINA O AGGIUNGI UN'ALTRA SERIE (RIPETIBILE) ── */}
+      {isCircuitMode && isCurrentRoundCompleted && currentRound >= effectiveTotalRounds && !isRoundRestActive && isWorkoutStarted && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-40 flex flex-col items-center justify-center gap-6 px-6">
+          <div className="flex flex-col items-center gap-4 text-center max-w-sm w-full p-6 rounded-3xl bg-slate-900/95 border border-slate-800 shadow-2xl">
             <div className="text-5xl">🏆</div>
-            <h2 className="text-2xl font-black text-white">Circuito Completato!</h2>
-            <p className="text-slate-300 text-sm">Hai completato tutti i {circuitConfig.totalRounds} giri</p>
-            <button
-              type="button"
-              onClick={handleOpenFinishFlow}
-              className="px-8 py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-base shadow-lg shadow-emerald-500/30 active:scale-95 transition-all cursor-pointer flex items-center gap-2"
-            >
-              <Check className="w-5 h-5 stroke-[3]" />
-              Termina e Salva
-            </button>
+            <div className="space-y-1.5">
+              <h2 className="text-2xl font-black text-white">Circuito Completato!</h2>
+              <p className="text-slate-300 text-sm leading-relaxed">
+                {extraRounds > 0
+                  ? `Hai completato ${currentRound} serie (${circuitConfig.totalRounds} previste + ${extraRounds} extra). Vuoi finire o aggiungerne ancora una?`
+                  : `Hai completato tutte le ${effectiveTotalRounds} serie previste. Vuoi finire o aggiungere un'altra serie?`}
+              </p>
+            </div>
+
+            <div className="w-full space-y-2.5 pt-2">
+              <button
+                type="button"
+                onClick={handleAddExtraRound}
+                className="w-full px-6 py-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base shadow-lg shadow-amber-500/25 active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
+              >
+                <Plus className="w-5 h-5 stroke-[3]" />
+                <span>Aggiungi 1 Serie (Giro {currentRound + 1})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenFinishFlow}
+                className="w-full px-6 py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-base shadow-lg shadow-emerald-500/25 active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-2"
+              >
+                <Check className="w-5 h-5 stroke-[3]" />
+                <span>Termina e Salva</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1199,7 +1349,14 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
                 </div>
                 <div>
                   <div className="text-xs text-purple-700 dark:text-purple-300 font-extrabold uppercase tracking-wider">Modalità HIIT / Circuito</div>
-                  <div className="text-slate-900 dark:text-white font-black text-sm">{activeExercises.length} esercizi × {circuitConfig.totalRounds} giri</div>
+                  <div className="text-slate-900 dark:text-white font-black text-sm">
+                    {activeExercises.length} esercizi × {effectiveTotalRounds} giri
+                    {extraRounds > 0 && (
+                      <span className="ml-1.5 text-[11px] font-bold text-amber-500">
+                        (+{extraRounds} extra)
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
               <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
@@ -1236,12 +1393,12 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
 
                 <div className="flex flex-col items-end gap-0.5">
                   <div className="text-purple-700 dark:text-purple-300 font-black text-lg">
-                    Giro <span className="text-slate-900 dark:text-white text-xl">{Math.min(currentRound, circuitConfig.totalRounds)}</span>
-                    <span className="text-slate-500 dark:text-slate-400 text-base"> / {circuitConfig.totalRounds}</span>
+                    Giro <span className="text-slate-900 dark:text-white text-xl">{Math.min(currentRound, effectiveTotalRounds)}</span>
+                    <span className="text-slate-500 dark:text-slate-400 text-base"> / {effectiveTotalRounds}</span>
                   </div>
                 {/* Mini progress giri */}
                 <div className="flex gap-1">
-                  {Array.from({ length: circuitConfig.totalRounds }).map((_, i) => (
+                  {Array.from({ length: effectiveTotalRounds }).map((_, i) => (
                     <div
                       key={i}
                       className={`h-1.5 w-6 rounded-full transition-all ${
@@ -1533,7 +1690,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
             onFinishWorkout={handleOpenFinishFlow}
             isCircuitMode={isCircuitMode}
             circuitRound={currentRound}
-            circuitTotalRounds={circuitConfig.totalRounds}
+            circuitTotalRounds={effectiveTotalRounds}
             nextExercise={activeExercises[activeExerciseModalIndex + 1]}
             nextExerciseName={activeExercises[activeExerciseModalIndex + 1]?.name}
             onResetCircuit={handleResetCircuit}
