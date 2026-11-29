@@ -15,6 +15,11 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { Modal } from '../../components/common/Modal';
 import { AuthAnimatedBackground } from '../../components/auth/AuthAnimatedBackground';
+import { MFAChallengeScreen } from '../../components/auth/MFAChallengeScreen';
+import {
+  isAAL2RequiredError,
+  resolvePasswordUpdateGateState,
+} from '../../lib/mfaEngine';
 
 export const AuthPage: React.FC = () => {
   const {
@@ -23,6 +28,9 @@ export const AuthPage: React.FC = () => {
     isPasswordRecovery,
     updateUserPassword,
     setIsPasswordRecovery,
+    mfa,
+    logout,
+    refreshAuthProfile,
   } = useAuth();
 
   const [email, setEmail] = useState('');
@@ -45,6 +53,29 @@ export const AuthPage: React.FC = () => {
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
   const [recoverySuccess, setRecoverySuccess] = useState<string | null>(null);
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+  const [isCheckingRecoveryMfa, setIsCheckingRecoveryMfa] = useState(false);
+  const [forceMfaChallenge, setForceMfaChallenge] = useState(false);
+
+  // Quando si entra nel flusso di recupero password, verifica sempre lo stato MFA reale da Supabase
+  useEffect(() => {
+    if (!isPasswordRecovery) {
+      setIsCheckingRecoveryMfa(false);
+      setForceMfaChallenge(false);
+      return;
+    }
+
+    let isMounted = true;
+    setIsCheckingRecoveryMfa(true);
+    void mfa.loadMFAStatus().finally(() => {
+      if (isMounted) {
+        setIsCheckingRecoveryMfa(false);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isPasswordRecovery, mfa.loadMFAStatus]);
 
   // Sincronizza l'email nel popup di recupero se l'utente l'aveva già inserita nel login
   useEffect(() => {
@@ -99,10 +130,22 @@ export const AuthPage: React.FC = () => {
     const { error } = await updateUserPassword(newPassword);
 
     if (error) {
-      setRecoveryError(
-        error.message ||
-          "Errore durante l'aggiornamento della password. Il link potrebbe essere scaduto."
-      );
+      if (isAAL2RequiredError(error.message)) {
+        await mfa.loadMFAStatus();
+        setForceMfaChallenge(true);
+        setRecoveryError(null);
+        setIsUpdatingPassword(false);
+        return;
+      }
+      const normalizedMsg = error.message.toLowerCase();
+      if (normalizedMsg.includes('different from the old password')) {
+        setRecoveryError('La nuova password deve essere diversa da quella attuale.');
+      } else {
+        setRecoveryError(
+          error.message ||
+            "Errore durante l'aggiornamento della password. Il link potrebbe essere scaduto."
+        );
+      }
       setIsUpdatingPassword(false);
     } else {
       setRecoverySuccess('Password reimpostata con successo! Stai per essere reindirizzato...');
@@ -112,6 +155,30 @@ export const AuthPage: React.FC = () => {
       }, 1500);
     }
   };
+
+  const passwordGateState = resolvePasswordUpdateGateState(mfa.mfaState);
+
+  if (
+    isPasswordRecovery &&
+    !isCheckingRecoveryMfa &&
+    (forceMfaChallenge || passwordGateState === 'MFA_CHALLENGE_REQUIRED')
+  ) {
+    return (
+      <MFAChallengeScreen
+        title="Verifica MFA Richiesta"
+        subtitle="Inserisci il codice a 6 cifre della tua app Authenticator per confermare la tua identità e impostare la nuova password."
+        onSuccess={() => {
+          setForceMfaChallenge(false);
+          setRecoveryError(null);
+          void refreshAuthProfile();
+        }}
+        onCancel={() => {
+          setForceMfaChallenge(false);
+          void logout();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#05070d] text-white flex flex-col justify-between relative overflow-hidden select-none font-sans">
@@ -178,6 +245,14 @@ export const AuthPage: React.FC = () => {
                 </p>
               </div>
 
+              {isCheckingRecoveryMfa || passwordGateState === 'LOADING' ? (
+                <div className="py-10 flex flex-col items-center justify-center gap-3">
+                  <div className="w-7 h-7 border-2 border-[var(--color-primary)] border-t-transparent rounded-full animate-spin" />
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Verifica sicurezza MFA in corso...
+                  </p>
+                </div>
+              ) : (
               <form onSubmit={handleUpdatePasswordSubmit} className="space-y-4">
                 <div>
                   <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1.5">
@@ -253,6 +328,7 @@ export const AuthPage: React.FC = () => {
                   )}
                 </button>
               </form>
+              )}
             </div>
           ) : (
             /* ── SCHERMATA LOGIN STANDARD ELETTRICA ── */

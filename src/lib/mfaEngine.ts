@@ -3,6 +3,46 @@ import { MFAState, UserRole } from '../types';
 
 export type AuthScreenState = 'LOADING' | 'LOGIN' | 'SETUP_REQUIRED' | 'CHALLENGE_REQUIRED' | 'ALLOWED';
 
+export type PasswordUpdateGateState = 'LOADING' | 'MFA_CHALLENGE_REQUIRED' | 'READY';
+
+/**
+ * Pure function to determine whether an authenticated session (including a
+ * PASSWORD_RECOVERY session) can update the user's password directly or must
+ * first elevate from AAL1 to AAL2 via an MFA challenge.
+ *
+ * Supabase Auth rule:
+ *  - When the user has any verified MFA factor (`hasVerifiedFactors === true`),
+ *    `supabase.auth.updateUser({ password })` requires `currentAAL === 'aal2'`.
+ *  - When no verified MFA factor exists, updating the password is allowed at AAL1.
+ */
+export const resolvePasswordUpdateGateState = (
+  mfaState: Pick<MFAState, 'currentAAL' | 'hasVerifiedFactors' | 'isLoading'>
+): PasswordUpdateGateState => {
+  if (mfaState.currentAAL === 'aal2') {
+    return 'READY';
+  }
+
+  if (mfaState.hasVerifiedFactors) {
+    return 'MFA_CHALLENGE_REQUIRED';
+  }
+
+  if (mfaState.isLoading) {
+    return 'LOADING';
+  }
+
+  return 'READY';
+};
+
+/**
+ * Detects whether a Supabase Auth error indicates that an AAL2 MFA session
+ * is required before updating email or password.
+ */
+export const isAAL2RequiredError = (message: string | null | undefined): boolean => {
+  if (!message) return false;
+  const normalized = message.toLowerCase();
+  return normalized.includes('aal2') && (normalized.includes('mfa') || normalized.includes('password') || normalized.includes('email'));
+};
+
 /**
  * Pure function to determine the correct MFA and Auth Screen State.
  * Handles race conditions, loading states, and factor checks.

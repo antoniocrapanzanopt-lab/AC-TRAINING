@@ -227,6 +227,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           localStorage.removeItem(AUTH_USER_CACHE_KEY);
         } catch (_) {}
+        setIsPasswordRecovery(false);
         setUser(null);
         setSessionUser(null);
         setLoading(false);
@@ -362,6 +363,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       localStorage.removeItem(AUTH_USER_CACHE_KEY);
     } catch (_) {}
+    setIsPasswordRecovery(false);
     setUser(null);
     setSessionUser(null);
     await supabase.auth.signOut();
@@ -388,8 +390,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const { error } = await supabase.auth.updateUser({
       password: newPassword,
     });
-    if (!error) {
-      setIsPasswordRecovery(false);
+    if (!error && isPasswordRecovery) {
       if (window.history && window.history.replaceState) {
         window.history.replaceState(null, '', window.location.pathname);
       }

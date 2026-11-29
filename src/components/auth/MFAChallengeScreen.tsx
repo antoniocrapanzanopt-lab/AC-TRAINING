@@ -4,7 +4,19 @@ import { useToast } from '../../context/ToastContext';
 import { ShieldAlert, ArrowRight, Lock, Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 
-export const MFAChallengeScreen: React.FC<{ onSuccess: () => void; onCancel: () => void }> = ({ onSuccess, onCancel }) => {
+interface MFAChallengeScreenProps {
+  onSuccess: () => void;
+  onCancel: () => void;
+  title?: string;
+  subtitle?: string;
+}
+
+export const MFAChallengeScreen: React.FC<MFAChallengeScreenProps> = ({
+  onSuccess,
+  onCancel,
+  title = 'Verifica in Due Passaggi',
+  subtitle = "Inserisci il codice a 6 cifre generato dalla tua app Authenticator per accedere all'area sicura.",
+}) => {
   const { mfa, refreshAuthProfile } = useAuth();
   const { challengeFactor, getPrimaryFactor, loadMFAStatus } = mfa;
   const { showError } = useToast();
@@ -111,9 +123,9 @@ export const MFAChallengeScreen: React.FC<{ onSuccess: () => void; onCancel: () 
           <div className="mx-auto w-14 h-14 rounded-2xl bg-[var(--color-primary)]/10 border border-[var(--color-primary)]/30 flex items-center justify-center mb-4">
             <Lock className="w-7 h-7 text-[var(--color-primary)]" />
           </div>
-          <h2 className="text-2xl font-black text-white">Verifica in Due Passaggi</h2>
+          <h2 className="text-2xl font-black text-white">{title}</h2>
           <p className="text-sm text-slate-400">
-            Inserisci il codice a 6 cifre generato dalla tua app Authenticator per accedere all'area sicura.
+            {subtitle}
           </p>
         </div>
 
