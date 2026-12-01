@@ -8,6 +8,15 @@ export interface WorkoutFolder {
   updated_at?: string;
 }
 
+export type WorkoutPhaseType =
+  | 'accumulo'
+  | 'intensificazione'
+  | 'forza_peaking'
+  | 'deload'
+  | 'cut_prep'
+  | 'mantenimento'
+  | 'tecnico_rehab';
+
 export interface WorkoutTemplate {
   id: string;
   title: string;
@@ -18,6 +27,9 @@ export interface WorkoutTemplate {
   parent_template_id?: string | null;
   total_weeks?: number;
   estimated_duration_minutes?: string | number;
+  phase_type?: WorkoutPhaseType | null;
+  priority_muscles?: string[];
+  target_rpe_range?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -31,6 +43,7 @@ export type ExerciseProgressionMode =
 export interface WorkoutExercise {
   id: string;
   workout_id: string;
+  exercise_catalog_id?: string | null;
   name: string;
   sets: number;
   reps_target: string;
@@ -41,6 +54,9 @@ export interface WorkoutExercise {
   week_number?: number;
   target_weight?: string;
   rir_target?: string;
+  target_rpe?: number | null;
+  target_intensity_pct?: number | null;
+  is_warmup?: boolean;
   tut?: string;
   is_time_based?: boolean;
   duration_seconds?: number;
@@ -85,6 +101,10 @@ export interface WorkoutSession {
   end_time?: string;
   notes?: string;
   rpe?: number;
+  duration_seconds?: number | null;
+  fatigue_score?: number | null;
+  joint_pain_score?: number | null;
+  pump_score?: number | null;
   status?: 'completed' | 'skipped' | 'in_progress';
   skip_reason?: string;
   skip_notes?: string;
@@ -101,5 +121,9 @@ export interface ExerciseLog {
   set_number: number;
   reps_completed: number;
   weight_kg: number;
+  rpe?: number | null;
+  rir?: number | null;
+  is_warmup?: boolean;
+  estimated_1rm?: number | null;
   notes?: string;
 }

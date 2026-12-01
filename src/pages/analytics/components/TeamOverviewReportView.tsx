@@ -1342,7 +1342,9 @@ export const TeamOverviewReportView: React.FC<TeamOverviewReportViewProps> = ({
                       </div>
                       <div>
                         <div className="text-[9px] uppercase font-bold text-slate-500">RPE Medio</div>
-                        <div className="font-bold text-white mt-0.5">{ath.avgRpe.current}</div>
+                        <div className="font-bold text-white mt-0.5">
+                          {ath.avgRpe.current > 0 ? ath.avgRpe.current : 'N/D'}
+                        </div>
                       </div>
                     </div>
 

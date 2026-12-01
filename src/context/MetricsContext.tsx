@@ -658,11 +658,23 @@ export const MetricsProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (localLift.exercise_id && isValidUuid(localLift.exercise_id)) {
               payload.exercise_id = localLift.exercise_id;
             }
-            const { data: syncedRow, error: syncErr } = await supabase
+            let { data: syncedRow, error: syncErr } = await supabase
               .from('athlete_max_lifts')
               .insert([payload])
               .select()
               .single();
+            // Fallback anti-FK 23503: se exercise_id puntava a workout_exercises anziché exercises, riprova senza exercise_id
+            if (syncErr && payload.exercise_id && (syncErr.code === '23503' || syncErr.message.includes('foreign key'))) {
+              const fallbackPayload = { ...payload };
+              delete fallbackPayload.exercise_id;
+              const retryRes = await supabase
+                .from('athlete_max_lifts')
+                .insert([fallbackPayload])
+                .select()
+                .single();
+              syncedRow = retryRes.data;
+              syncErr = retryRes.error;
+            }
             if (!syncErr && syncedRow) {
               setMaxLifts(curr => {
                 const next = curr.map(item => (item.id === localLift.id ? (syncedRow as AthleteMaxLift) : item));
@@ -707,11 +719,27 @@ export const MetricsProvider: React.FC<{ children: React.ReactNode }> = ({ child
         insertPayload.exercise_id = liftData.exercise_id;
       }
 
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('athlete_max_lifts')
         .insert([insertPayload])
         .select()
         .single();
+
+      // Fallback anti-FK 23503: se exercise_id non esiste in public.exercises, salva comunque il PR con exercise_id nullo
+      if (error && insertPayload.exercise_id && (error.code === '23503' || error.message.includes('foreign key'))) {
+        const fallbackPayload = { ...insertPayload };
+        delete fallbackPayload.exercise_id;
+        const retryRes = await supabase
+          .from('athlete_max_lifts')
+          .insert([fallbackPayload])
+          .select()
+          .single();
+        data = retryRes.data;
+        error = retryRes.error;
+        if (!error && data) {
+          newLift.exercise_id = null;
+        }
+      }
 
       if (!error && data) {
         newLift.id = data.id;

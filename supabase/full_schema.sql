@@ -2482,6 +2482,74 @@ CREATE POLICY "coach_monthly_focus_insert_coach_aal2" ON public.coach_monthly_fo
 CREATE POLICY "coach_monthly_focus_update_coach_aal2" ON public.coach_monthly_focus FOR UPDATE TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2()) WITH CHECK (coach_id = auth.uid() AND public.is_coach_aal2());
 CREATE POLICY "coach_monthly_focus_delete_coach_aal2" ON public.coach_monthly_focus FOR DELETE TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2());
 
+-- ====================================================================
+-- Analytics Foundation (Fase 0): Telemetria strutturata & Volume Landmarks
+-- ====================================================================
+ALTER TABLE public.workouts
+    ADD COLUMN IF NOT EXISTS parent_template_id UUID REFERENCES public.workouts(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS phase_type TEXT,
+    ADD COLUMN IF NOT EXISTS priority_muscles TEXT[] NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS target_rpe_range TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_workouts_parent_template_id ON public.workouts(parent_template_id);
+
+ALTER TABLE public.workout_exercises
+    ADD COLUMN IF NOT EXISTS exercise_catalog_id UUID REFERENCES public.exercises(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS target_rpe NUMERIC(3,1),
+    ADD COLUMN IF NOT EXISTS target_intensity_pct NUMERIC(5,2),
+    ADD COLUMN IF NOT EXISTS is_warmup BOOLEAN NOT NULL DEFAULT false;
+
+CREATE INDEX IF NOT EXISTS idx_workout_exercises_catalog_id ON public.workout_exercises(exercise_catalog_id);
+
+ALTER TABLE public.exercise_logs
+    ADD COLUMN IF NOT EXISTS rpe NUMERIC(3,1),
+    ADD COLUMN IF NOT EXISTS rir NUMERIC(3,1),
+    ADD COLUMN IF NOT EXISTS is_warmup BOOLEAN NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS estimated_1rm NUMERIC(6,2);
+
+CREATE INDEX IF NOT EXISTS idx_exercise_logs_rpe ON public.exercise_logs(rpe) WHERE rpe IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_exercise_logs_estimated_1rm ON public.exercise_logs(estimated_1rm) WHERE estimated_1rm IS NOT NULL;
+
+ALTER TABLE public.workout_sessions
+    ADD COLUMN IF NOT EXISTS duration_seconds INTEGER,
+    ADD COLUMN IF NOT EXISTS fatigue_score SMALLINT,
+    ADD COLUMN IF NOT EXISTS joint_pain_score SMALLINT,
+    ADD COLUMN IF NOT EXISTS pump_score SMALLINT;
+
+CREATE TABLE IF NOT EXISTS public.athlete_volume_landmarks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    athlete_id UUID NOT NULL REFERENCES public.athletes(id) ON DELETE CASCADE,
+    coach_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    muscle_group TEXT NOT NULL,
+    mv_sets SMALLINT NOT NULL DEFAULT 4 CHECK (mv_sets >= 0 AND mv_sets <= 40),
+    mev_sets SMALLINT NOT NULL DEFAULT 8 CHECK (mev_sets >= 0 AND mev_sets <= 40),
+    mav_min_sets SMALLINT NOT NULL DEFAULT 12 CHECK (mav_min_sets >= 0 AND mav_min_sets <= 50),
+    mav_max_sets SMALLINT NOT NULL DEFAULT 18 CHECK (mav_max_sets >= 0 AND mav_max_sets <= 50),
+    mrv_sets SMALLINT NOT NULL DEFAULT 22 CHECK (mrv_sets >= 0 AND mrv_sets <= 60),
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT athlete_volume_landmarks_unique UNIQUE (athlete_id, muscle_group),
+    CONSTRAINT athlete_volume_landmarks_order_check CHECK (
+        mv_sets <= mev_sets AND mev_sets <= mav_min_sets AND mav_min_sets <= mav_max_sets AND mav_max_sets <= mrv_sets
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_athlete_volume_landmarks_athlete ON public.athlete_volume_landmarks(athlete_id);
+ALTER TABLE public.athlete_volume_landmarks ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "athlete_volume_landmarks_select_coach_aal2" ON public.athlete_volume_landmarks;
+DROP POLICY IF EXISTS "athlete_volume_landmarks_insert_coach_aal2" ON public.athlete_volume_landmarks;
+DROP POLICY IF EXISTS "athlete_volume_landmarks_update_coach_aal2" ON public.athlete_volume_landmarks;
+DROP POLICY IF EXISTS "athlete_volume_landmarks_delete_coach_aal2" ON public.athlete_volume_landmarks;
+DROP POLICY IF EXISTS "athlete_volume_landmarks_select_own_athlete" ON public.athlete_volume_landmarks;
+
+CREATE POLICY "athlete_volume_landmarks_select_coach_aal2" ON public.athlete_volume_landmarks FOR SELECT TO authenticated USING (public.is_coach_aal2() AND coach_id = auth.uid());
+CREATE POLICY "athlete_volume_landmarks_insert_coach_aal2" ON public.athlete_volume_landmarks FOR INSERT TO authenticated WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
+CREATE POLICY "athlete_volume_landmarks_update_coach_aal2" ON public.athlete_volume_landmarks FOR UPDATE TO authenticated USING (public.is_coach_aal2() AND coach_id = auth.uid()) WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
+CREATE POLICY "athlete_volume_landmarks_delete_coach_aal2" ON public.athlete_volume_landmarks FOR DELETE TO authenticated USING (public.is_coach_aal2() AND coach_id = auth.uid());
+CREATE POLICY "athlete_volume_landmarks_select_own_athlete" ON public.athlete_volume_landmarks FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.athletes a WHERE a.id = athlete_volume_landmarks.athlete_id AND a.auth_user_id = auth.uid()));
+
 -- Notifica ricaricamento dello schema REST
 NOTIFY pgrst, 'reload schema';
 

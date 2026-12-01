@@ -39,6 +39,10 @@ export interface RawExerciseLogItem {
   set_number: number;
   reps_completed: number;
   weight_kg: number;
+  rpe?: number | null;
+  rir?: number | null;
+  is_warmup?: boolean;
+  estimated_1rm?: number | null;
   notes?: string;
 }
 
@@ -47,6 +51,12 @@ export interface ExerciseMeta {
   day_name?: string;
   week_number?: number;
   workout_id?: string;
+  sets?: number;
+  reps_target?: string;
+  rir_target?: string;
+  rest_seconds?: number;
+  exercise_catalog_id?: string | null;
+  is_warmup?: boolean;
 }
 
 interface AthleteWorkoutHistorySectionProps {

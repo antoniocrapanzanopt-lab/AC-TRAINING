@@ -23,6 +23,7 @@ import { computeDayExerciseGroups } from '../../components/workouts/WorkoutBuild
 import { extractGroupTagFromNotes, hydrateGroupTagsForExercises } from '../../utils/noteCleaner';
 import { Layers, Repeat } from 'lucide-react';
 import { useWorkouts } from '../../context/WorkoutsContext';
+import { useExercises } from '../../context/ExercisesContext';
 import { useToast } from '../../context/ToastContext';
 import { useMetrics } from '../../context/MetricsContext';
 import { useAuth } from '../../context/AuthContext';
@@ -80,6 +81,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   useScreenWakeLock(true);
 
   const { startWorkoutSession, endWorkoutSession, saveExerciseLogs } = useWorkouts();
+  const { exercises: catalogExercises } = useExercises();
   const { showSuccess, showError, showWarning } = useToast();
   const { checkAndUpdateAutoPR } = useMetrics();
   const { user } = useAuth();
@@ -857,6 +859,18 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
 
           if (shouldSave) {
             const noteParts: string[] = [];
+            const rawRpe = setLog.rpe ? parseFloat(String(setLog.rpe).replace(',', '.')) : NaN;
+            const validRpe = !isNaN(rawRpe) && rawRpe >= 1 && rawRpe <= 10 ? Math.round(rawRpe * 10) / 10 : null;
+            const derivedRir = validRpe !== null && validRpe >= 5 ? Math.round(Math.max(0, 10 - validRpe) * 10) / 10 : null;
+            const effectiveReps = repsNum > 0 ? repsNum : (isCompleted ? parseRepsToNumber(ex.reps_target, 10) : 0);
+            const effectiveWeight = hasExplicitWeight ? weightNum : (isCompleted ? 0 : undefined);
+            const computedE1RM =
+              effectiveWeight !== undefined && effectiveWeight > 0 && effectiveReps >= 1 && effectiveReps <= 15
+                ? (effectiveReps === 1
+                    ? Math.round(effectiveWeight * 100) / 100
+                    : Math.round(effectiveWeight * (36 / (37 - effectiveReps)) * 100) / 100)
+                : null;
+
             if (setLog.rpe) noteParts.push(`RPE: ${setLog.rpe}`);
             if (parsedWeight.note) noteParts.push(parsedWeight.note);
             if (userFeedback && idx === 0) noteParts.push(`Feedback: ${userFeedback}`);
@@ -865,17 +879,24 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
               session_id: effectiveSessionId || 'offline-pending',
               exercise_id: ex.id,
               set_number: idx + 1,
-              reps_completed: repsNum > 0 ? repsNum : (isCompleted ? parseRepsToNumber(ex.reps_target, 10) : 0),
-              weight_kg: hasExplicitWeight ? weightNum : (isCompleted ? 0 : undefined),
+              reps_completed: effectiveReps,
+              weight_kg: effectiveWeight,
+              rpe: validRpe,
+              rir: derivedRir,
+              is_warmup: Boolean(ex.is_warmup),
+              estimated_1rm: computedE1RM,
               notes: noteParts.length > 0 ? noteParts.join(' | ') : undefined,
             });
 
-            // Raggruppa i migliori carichi per il check PR veloce
-            if (weightNum > 0 && repsNum > 0) {
+            // Raggruppa i migliori carichi per il check PR veloce (risolve il vero catalog ID da public.exercises)
+            if (weightNum > 0 && repsNum > 0 && !ex.is_warmup) {
               const prevBest = bestLoadsMap.get(ex.id);
               if (!prevBest || weightNum > prevBest.weightKg || (weightNum === prevBest.weightKg && repsNum > prevBest.reps)) {
+                const catalogMatch = ex.exercise_catalog_id
+                  ? ex.exercise_catalog_id
+                  : catalogExercises.find((ce) => ce.name.trim().toLowerCase() === ex.name.trim().toLowerCase())?.id || null;
                 bestLoadsMap.set(ex.id, {
-                  exerciseId: ex.id,
+                  exerciseId: catalogMatch || '',
                   exerciseName: ex.name,
                   weightKg: weightNum,
                   reps: repsNum,
@@ -886,11 +907,11 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
         }
       }
 
-      // Check PR in parallelo non bloccante (1 sola chiamata per esercizio)
+      // Check PR in parallelo non bloccante (1 sola chiamata per esercizio, usando solo catalog ID valido o null)
       if (athleteId && athleteId !== 'ath-local' && bestLoadsMap.size > 0 && navigator.onLine) {
         try {
           const prPromises = Array.from(bestLoadsMap.values()).map((item) =>
-            checkAndUpdateAutoPR(athleteId, item.exerciseId, item.exerciseName, item.weightKg, item.reps)
+            checkAndUpdateAutoPR(athleteId, item.exerciseId || null, item.exerciseName, item.weightKg, item.reps)
               .then((res) => (res.isNewPR ? `${item.exerciseName}: ${res.calculated1RM} kg 1RM!` : null))
               .catch(() => null)
           );
@@ -952,7 +973,13 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
           weekNum,
           dayName,
           workout.id,
-          targetAthleteId || athleteId
+          targetAthleteId || athleteId,
+          {
+            durationSeconds: Math.max(0, Math.round(elapsedTime)),
+            fatigueScore: difficulty,
+            jointPainScore: jointPain,
+            pumpScore: pump,
+          }
         );
         if (!endRes.success) {
           console.error('[CRITICAL] endWorkoutSession ha fallito l\'update su Supabase:', endRes.error);

@@ -21,19 +21,35 @@ const checkVideoUrlSupport = async (): Promise<boolean> => {
 };
 
 
+// Probe leggero e cacheato per colonne analytics Phase 0 (100% retrocompatibile prima dell'applicazione migration)
+let isAnalyticsExerciseColsSupportedCache: boolean | null = null;
+const checkAnalyticsExerciseColsSupport = async (): Promise<boolean> => {
+  if (isAnalyticsExerciseColsSupportedCache !== null) return isAnalyticsExerciseColsSupportedCache;
+  try {
+    const { error } = await supabase.from('workout_exercises').select('exercise_catalog_id').limit(1);
+    isAnalyticsExerciseColsSupportedCache = !error || error.code !== '42703';
+  } catch {
+    isAnalyticsExerciseColsSupportedCache = false;
+  }
+  return isAnalyticsExerciseColsSupportedCache;
+};
+
 const isValidUuid = (val: unknown): boolean =>
   typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val.trim());
 
 /**
  * Sanitizza rigorosamente ogni record di esercizio prima di inviarlo a Supabase workout_exercises,
- * evitando errori di tipo, valori NaN o colonne mancanti (come video_url finché la migrazione non è applicata).
+ * evitando errori di tipo, valori NaN o colonne mancanti finché la migrazione non è applicata.
  */
 const sanitizeExerciseRecord = async (
   ex: Partial<WorkoutExercise>,
   orderIndex: number,
   workoutId?: string
 ): Promise<Record<string, unknown>> => {
-  const supportsVideo = await checkVideoUrlSupport();
+  const [supportsVideo, supportsAnalyticsCols] = await Promise.all([
+    checkVideoUrlSupport(),
+    checkAnalyticsExerciseColsSupport(),
+  ]);
 
   const record: Record<string, unknown> = {
     name: ex.name?.trim() || 'Esercizio',
@@ -59,6 +75,23 @@ const sanitizeExerciseRecord = async (
 
   if (supportsVideo && ex.video_url !== undefined) {
     record.video_url = ex.video_url ? String(ex.video_url).trim() : null;
+  }
+
+  if (supportsAnalyticsCols) {
+    if (ex.exercise_catalog_id !== undefined) {
+      record.exercise_catalog_id = isValidUuid(ex.exercise_catalog_id) ? (ex.exercise_catalog_id as string).trim() : null;
+    }
+    if (ex.target_rpe !== undefined) {
+      const rpeNum = Number(ex.target_rpe);
+      record.target_rpe = !isNaN(rpeNum) && rpeNum >= 1 && rpeNum <= 10 ? Math.round(rpeNum * 10) / 10 : null;
+    }
+    if (ex.target_intensity_pct !== undefined) {
+      const pctNum = Number(ex.target_intensity_pct);
+      record.target_intensity_pct = !isNaN(pctNum) && pctNum > 0 && pctNum <= 120 ? Math.round(pctNum * 100) / 100 : null;
+    }
+    if (ex.is_warmup !== undefined) {
+      record.is_warmup = Boolean(ex.is_warmup);
+    }
   }
 
   return record;
@@ -95,7 +128,21 @@ interface WorkoutsContextType {
   myAssignedWorkouts: AthleteAssignedWorkout[];
   refreshMyWorkouts: () => Promise<void>;
   startWorkoutSession: (workoutId: string, targetAthleteId?: string, weekNumber?: number, dayName?: string) => Promise<{ session: WorkoutSession | null, error?: string }>;
-  endWorkoutSession: (sessionId: string, notes?: string, rpe?: number, weekNumber?: number, dayName?: string, workoutId?: string, targetAthleteId?: string) => Promise<{ success: boolean; error?: string }>;
+  endWorkoutSession: (
+    sessionId: string,
+    notes?: string,
+    rpe?: number,
+    weekNumber?: number,
+    dayName?: string,
+    workoutId?: string,
+    targetAthleteId?: string,
+    telemetry?: {
+      durationSeconds?: number;
+      fatigueScore?: number;
+      jointPainScore?: number;
+      pumpScore?: number;
+    }
+  ) => Promise<{ success: boolean; error?: string }>;
   saveExerciseLogs: (logs: Partial<ExerciseLog>[]) => Promise<{ success: boolean; error?: string }>;
   
   loading: boolean;
@@ -1430,7 +1477,13 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     weekNumber?: number,
     dayName?: string,
     workoutId?: string,
-    targetAthleteId?: string
+    targetAthleteId?: string,
+    telemetry?: {
+      durationSeconds?: number;
+      fatigueScore?: number;
+      jointPainScore?: number;
+      pumpScore?: number;
+    }
   ) => {
     if (!sessionId) {
       console.error('[CRITICAL] endWorkoutSession invocato senza sessionId');
@@ -1438,23 +1491,48 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
 
     try {
-      const updateData: Record<string, unknown> = {
+      const baseUpdateData: Record<string, unknown> = {
         end_time: new Date().toISOString(),
         status: 'completed',
       };
-      if (notes) updateData.notes = notes;
-      if (rpe) updateData.rpe = rpe;
-      if (weekNumber) updateData.week_number = weekNumber;
-      if (dayName) updateData.day_name = dayName;
+      if (notes) baseUpdateData.notes = notes;
+      if (rpe) baseUpdateData.rpe = rpe;
+      if (weekNumber) baseUpdateData.week_number = weekNumber;
+      if (dayName) baseUpdateData.day_name = dayName;
 
-      const { data, error } = await supabase
+      const enrichedUpdateData: Record<string, unknown> = { ...baseUpdateData };
+      if (telemetry?.durationSeconds !== undefined && telemetry.durationSeconds >= 0) {
+        enrichedUpdateData.duration_seconds = Math.round(telemetry.durationSeconds);
+      }
+      if (telemetry?.fatigueScore !== undefined && telemetry.fatigueScore >= 1 && telemetry.fatigueScore <= 5) {
+        enrichedUpdateData.fatigue_score = Math.round(telemetry.fatigueScore);
+      }
+      if (telemetry?.jointPainScore !== undefined && telemetry.jointPainScore >= 1 && telemetry.jointPainScore <= 5) {
+        enrichedUpdateData.joint_pain_score = Math.round(telemetry.jointPainScore);
+      }
+      if (telemetry?.pumpScore !== undefined && telemetry.pumpScore >= 1 && telemetry.pumpScore <= 5) {
+        enrichedUpdateData.pump_score = Math.round(telemetry.pumpScore);
+      }
+
+      let { data, error } = await supabase
         .from('workout_sessions')
-        .update(updateData)
+        .update(enrichedUpdateData)
         .eq('id', sessionId)
         .select('id');
+
+      // Fallback trasparente se le colonne Phase 0 non sono ancora state applicate in produzione
+      if (error && (error.code === '42703' || error.message.includes('column'))) {
+        const retry = await supabase
+          .from('workout_sessions')
+          .update(baseUpdateData)
+          .eq('id', sessionId)
+          .select('id');
+        data = retry.data;
+        error = retry.error;
+      }
         
       if (error) {
-        console.error('[CRITICAL] endWorkoutSession errore Supabase update:', error.message, { sessionId, updateData });
+        console.error('[CRITICAL] endWorkoutSession errore Supabase update:', error.message, { sessionId, updateData: baseUpdateData });
         return { success: false, error: error.message };
       }
 
@@ -1464,20 +1542,38 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (workoutId) {
           const resolvedAthleteId = await resolveValidAthleteId(targetAthleteId);
           if (resolvedAthleteId) {
-            const { data: newSess, error: insertErr } = await supabase
+            const baseSelfHeal: Record<string, unknown> = {
+              athlete_id: resolvedAthleteId,
+              workout_id: workoutId,
+              status: 'completed',
+              start_time: new Date(Date.now() - (telemetry?.durationSeconds ? telemetry.durationSeconds * 1000 : 3600000)).toISOString(),
+              end_time: new Date().toISOString(),
+              notes: notes || null,
+              rpe: rpe || null,
+              week_number: weekNumber || 1,
+              day_name: dayName || 'Giorno 1',
+            };
+            const enrichedSelfHeal: Record<string, unknown> = {
+              ...baseSelfHeal,
+              ...(enrichedUpdateData.duration_seconds !== undefined ? { duration_seconds: enrichedUpdateData.duration_seconds } : {}),
+              ...(enrichedUpdateData.fatigue_score !== undefined ? { fatigue_score: enrichedUpdateData.fatigue_score } : {}),
+              ...(enrichedUpdateData.joint_pain_score !== undefined ? { joint_pain_score: enrichedUpdateData.joint_pain_score } : {}),
+              ...(enrichedUpdateData.pump_score !== undefined ? { pump_score: enrichedUpdateData.pump_score } : {}),
+            };
+
+            let { data: newSess, error: insertErr } = await supabase
               .from('workout_sessions')
-              .insert({
-                athlete_id: resolvedAthleteId,
-                workout_id: workoutId,
-                status: 'completed',
-                start_time: new Date(Date.now() - 3600000).toISOString(),
-                end_time: new Date().toISOString(),
-                notes: notes || null,
-                rpe: rpe || null,
-                week_number: weekNumber || 1,
-                day_name: dayName || 'Giorno 1',
-              })
+              .insert(enrichedSelfHeal)
               .select('id');
+
+            if (insertErr && (insertErr.code === '42703' || insertErr.message.includes('column'))) {
+              const retryInsert = await supabase
+                .from('workout_sessions')
+                .insert(baseSelfHeal)
+                .select('id');
+              newSess = retryInsert.data;
+              insertErr = retryInsert.error;
+            }
 
             if (!insertErr && newSess && newSess.length > 0) {
               console.log('[WorkoutsContext] Sessione creata ex-novo con successo (self-heal):', newSess[0].id);
@@ -1526,7 +1622,7 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const saveExerciseLogs = async (logs: Partial<ExerciseLog>[]) => {
     if (logs.length === 0) return { success: true };
     try {
-      const sanitizedLogs = logs.map((l) => {
+      const baseSanitizedLogs = logs.map((l) => {
         const parsedWeight = parseWeightToNumber(l.weight_kg);
         const parsedReps = parseRepsToNumber(l.reps_completed, 0);
 
@@ -1545,24 +1641,65 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
       });
 
-      const { data: insertedRows, error } = await supabase
+      const enrichedSanitizedLogs = logs.map((l, idx) => {
+        const base = baseSanitizedLogs[idx];
+        const rpeVal = l.rpe !== undefined && l.rpe !== null && !isNaN(Number(l.rpe))
+          ? Math.round(Number(l.rpe) * 10) / 10
+          : null;
+        const validRpe = rpeVal !== null && rpeVal >= 1 && rpeVal <= 10 ? rpeVal : null;
+
+        const rirVal = l.rir !== undefined && l.rir !== null && !isNaN(Number(l.rir))
+          ? Math.round(Number(l.rir) * 10) / 10
+          : (validRpe !== null && validRpe >= 5 ? Math.round(Math.max(0, 10 - validRpe) * 10) / 10 : null);
+        const validRir = rirVal !== null && rirVal >= 0 && rirVal <= 10 ? rirVal : null;
+
+        const e1rmVal = l.estimated_1rm !== undefined && l.estimated_1rm !== null && !isNaN(Number(l.estimated_1rm)) && Number(l.estimated_1rm) >= 0
+          ? Math.round(Number(l.estimated_1rm) * 100) / 100
+          : (base.weight_kg > 0 && base.reps_completed && base.reps_completed >= 1 && base.reps_completed <= 15
+              ? (base.reps_completed === 1
+                  ? Math.round(base.weight_kg * 100) / 100
+                  : Math.round(base.weight_kg * (36 / (37 - base.reps_completed)) * 100) / 100)
+              : null);
+
+        return {
+          ...base,
+          rpe: validRpe,
+          rir: validRir,
+          is_warmup: Boolean(l.is_warmup),
+          estimated_1rm: e1rmVal,
+        };
+      });
+
+      let activePayload: Array<Record<string, unknown>> = enrichedSanitizedLogs;
+      let { data: insertedRows, error } = await supabase
         .from('exercise_logs')
-        .insert(sanitizedLogs)
+        .insert(enrichedSanitizedLogs)
         .select();
+
+      // Fallback trasparente se la migrazione colonne telemetria non è ancora stata applicata
+      if (error && (error.code === '42703' || error.message.includes('column'))) {
+        activePayload = baseSanitizedLogs;
+        const retryBase = await supabase
+          .from('exercise_logs')
+          .insert(baseSanitizedLogs)
+          .select();
+        insertedRows = retryBase.data;
+        error = retryBase.error;
+      }
         
       if (error) {
         console.warn('[saveExerciseLogs] Batch insert iniziale fallito, tentativo di filtro esercizi validi:', error.message);
         
         // Se c'è una violazione di chiave esterna su exercise_id, filtra solo gli ID validi esistenti su workout_exercises
         try {
-          const distinctExIds = Array.from(new Set(sanitizedLogs.map((l) => l.exercise_id).filter(Boolean))) as string[];
+          const distinctExIds = Array.from(new Set(activePayload.map((l) => String(l.exercise_id || '')).filter(Boolean)));
           const { data: validExs } = await supabase
             .from('workout_exercises')
             .select('id')
             .in('id', distinctExIds);
 
           const validSet = new Set((validExs || []).map((e) => e.id));
-          const filteredLogs = sanitizedLogs.filter((l) => l.exercise_id && validSet.has(l.exercise_id));
+          const filteredLogs = activePayload.filter((l) => typeof l.exercise_id === 'string' && validSet.has(l.exercise_id));
 
           if (filteredLogs.length > 0) {
             const retryRes = await supabase
@@ -1583,7 +1720,7 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           message: error.message,
           code: error.code,
           details: error.details,
-          payload: sanitizedLogs,
+          payload: activePayload,
         });
         return { success: false, error: error.message };
       }

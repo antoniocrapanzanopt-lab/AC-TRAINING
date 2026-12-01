@@ -2402,11 +2402,15 @@ ${result.regole_adattamento || '-'}
       }
     }
 
-    // Registra in background nella libreria globale eventuali nuovi esercizi personalizzati
+    // Registra in background nella libreria globale eventuali nuovi esercizi personalizzati e collega exercise_catalog_id
     validExercises.forEach(ex => {
       if (ex.name && ex.name.trim().length > 1) {
-        const isPresent = libraryExercises.some(libEx => libEx.name.trim().toLowerCase() === ex.name!.trim().toLowerCase());
-        if (!isPresent) {
+        const matchedLib = libraryExercises.find(libEx => libEx.name.trim().toLowerCase() === ex.name!.trim().toLowerCase());
+        if (matchedLib) {
+          if (!ex.exercise_catalog_id) {
+            ex.exercise_catalog_id = matchedLib.id;
+          }
+        } else {
           createExercise({
             name: ex.name.trim(),
             category: 'Altro',
@@ -4036,11 +4040,13 @@ ${result.regole_adattamento || '-'}
                                     if (matched) {
                                       updateExerciseFields(globalIdx, { 
                                         name: matched.name, 
+                                        exercise_catalog_id: matched.id,
                                         notes: matched.instructions || '',
                                       });
                                     } else if (val.trim().toLowerCase() !== oldName.trim().toLowerCase()) {
                                       updateExerciseFields(globalIdx, { 
                                         name: val, 
+                                        exercise_catalog_id: null,
                                         notes: '' 
                                       });
                                     } else {

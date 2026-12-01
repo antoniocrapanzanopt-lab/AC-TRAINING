@@ -32,6 +32,10 @@ export interface RawExerciseLog {
   set_number: number;
   reps_completed: number;
   weight_kg: number;
+  rpe?: number | null;
+  rir?: number | null;
+  is_warmup?: boolean;
+  estimated_1rm?: number | null;
   notes?: string;
   exercise_name?: string;
 }
@@ -345,11 +349,11 @@ export function buildAthleteReport(
   const attendance = calculateDelta(currentAttendancePct, previousAttendancePct);
   const completedSessions = calculateDelta(currentSessions.length, previousSessions.length);
 
-  // 2. RPE Medio & Dolori
+  // 2. RPE Medio & Dolori (nessun valore fittizio 7.5: 0 indica assenza di RPE registrato)
   const currentRpeValues = currentSessions.map((s) => s.rpe).filter((r): r is number => typeof r === 'number' && r > 0);
   const previousRpeValues = previousSessions.map((s) => s.rpe).filter((r): r is number => typeof r === 'number' && r > 0);
-  const currentAvgRpe = currentRpeValues.length > 0 ? currentRpeValues.reduce((a, b) => a + b, 0) / currentRpeValues.length : 7.5;
-  const previousAvgRpe = previousRpeValues.length > 0 ? previousRpeValues.reduce((a, b) => a + b, 0) / previousRpeValues.length : 7.5;
+  const currentAvgRpe = currentRpeValues.length > 0 ? currentRpeValues.reduce((a, b) => a + b, 0) / currentRpeValues.length : 0;
+  const previousAvgRpe = previousRpeValues.length > 0 ? previousRpeValues.reduce((a, b) => a + b, 0) / previousRpeValues.length : 0;
   const avgRpe = calculateDelta(currentAvgRpe, previousAvgRpe);
 
   const currentPainCount = currentSessions.filter((s) => isPainNote(s.notes)).length;
@@ -415,11 +419,13 @@ export function buildAthleteReport(
     }
   }
 
-  // 3. Volume Totale (kg)
+  // 3. Volume Totale Reale (kg) — nessun carico fittizio di 20kg sulle serie a corpo libero o vuote
   const calcTotalVolume = (logList: RawExerciseLog[]) => {
     return logList.reduce((acc, log) => {
-      const weight = log.weight_kg > 0 ? log.weight_kg : 20;
-      const reps = log.reps_completed > 0 ? log.reps_completed : 10;
+      if (log.is_warmup) return acc;
+      const weight = Number(log.weight_kg) || 0;
+      const reps = Number(log.reps_completed) || 0;
+      if (weight <= 0 || reps <= 0) return acc;
       return acc + weight * reps;
     }, 0);
   };
@@ -428,7 +434,7 @@ export function buildAthleteReport(
   const prevVol = calcTotalVolume(previousLogs);
   const totalVolumeKg = calculateDelta(curVol, prevVol);
 
-  // 4. Volume per Distretto Muscolare
+  // 4. Volume per Distretto Muscolare (tonnellaggio reale senza pesi fabbricati)
   const groupsList = [
     'Gambe & Femorali',
     'Pettorali',
@@ -441,17 +447,27 @@ export function buildAthleteReport(
   const muscleGroups: MuscleGroupDistribution[] = groupsList.map((grp) => {
     const curGVol = currentLogs
       .filter((l) => {
+        if (l.is_warmup) return false;
         const exName = l.exercise_name || (l.exercise_id && exerciseNamesMap.get(l.exercise_id)) || '';
         return classifyMuscleGroup(exName) === grp;
       })
-      .reduce((sum, l) => sum + (l.weight_kg > 0 ? l.weight_kg : 20) * (l.reps_completed > 0 ? l.reps_completed : 10), 0);
+      .reduce((sum, l) => {
+        const w = Number(l.weight_kg) || 0;
+        const r = Number(l.reps_completed) || 0;
+        return w > 0 && r > 0 ? sum + w * r : sum;
+      }, 0);
 
     const prevGVol = previousLogs
       .filter((l) => {
+        if (l.is_warmup) return false;
         const exName = l.exercise_name || (l.exercise_id && exerciseNamesMap.get(l.exercise_id)) || '';
         return classifyMuscleGroup(exName) === grp;
       })
-      .reduce((sum, l) => sum + (l.weight_kg > 0 ? l.weight_kg : 20) * (l.reps_completed > 0 ? l.reps_completed : 10), 0);
+      .reduce((sum, l) => {
+        const w = Number(l.weight_kg) || 0;
+        const r = Number(l.reps_completed) || 0;
+        return w > 0 && r > 0 ? sum + w * r : sum;
+      }, 0);
 
     return {
       group: grp,
@@ -462,31 +478,92 @@ export function buildAthleteReport(
     };
   });
 
-  // 5. Esercizi Chiave
-  const keyExercises: KeyExerciseMetric[] = [];
-  const distinctExIds = Array.from(new Set(currentLogs.map((l) => l.exercise_id).filter(Boolean))) as string[];
+  // 5. Esercizi Chiave (raggruppati per nome canonico normalizzato così lo storico resta continuo tra settimane/schede)
+  const normExKey = (name: string) => name.toLowerCase().trim().replace(/\s+/g, ' ');
+  const exNameStats = new Map<string, { displayName: string; cLogs: RawExerciseLog[]; pLogs: RawExerciseLog[] }>();
 
-  distinctExIds.slice(0, 5).forEach((exId) => {
-    const exName = exerciseNamesMap.get(exId) || 'Esercizio';
-    const cLogs = currentLogs.filter((l) => l.exercise_id === exId);
-    const pLogs = previousLogs.filter((l) => l.exercise_id === exId);
+  currentLogs.forEach((l) => {
+    if (l.is_warmup) return;
+    const rawName = (l.exercise_name || (l.exercise_id ? exerciseNamesMap.get(l.exercise_id) : undefined) || '').trim();
+    if (!rawName) return;
+    const k = normExKey(rawName);
+    if (!exNameStats.has(k)) exNameStats.set(k, { displayName: rawName, cLogs: [], pLogs: [] });
+    exNameStats.get(k)!.cLogs.push(l);
+  });
 
-    const cMax = cLogs.reduce((max, l) => (l.weight_kg > max ? l.weight_kg : max), 0);
-    const pMax = pLogs.reduce((max, l) => (l.weight_kg > max ? l.weight_kg : max), 0);
-    const cAvg = cLogs.length > 0 ? cLogs.reduce((s, l) => s + l.weight_kg, 0) / cLogs.length : 0;
-    const pAvg = pLogs.length > 0 ? pLogs.reduce((s, l) => s + l.weight_kg, 0) / pLogs.length : 0;
+  previousLogs.forEach((l) => {
+    if (l.is_warmup) return;
+    const rawName = (l.exercise_name || (l.exercise_id ? exerciseNamesMap.get(l.exercise_id) : undefined) || '').trim();
+    if (!rawName) return;
+    const k = normExKey(rawName);
+    if (exNameStats.has(k)) {
+      exNameStats.get(k)!.pLogs.push(l);
+    }
+  });
 
-    const hasPrev = pLogs.length > 0 && pMax > 0;
-    const deltaPct = hasPrev ? Math.round(((cMax - pMax) / pMax) * 1000) / 10 : 0;
+  const keyExercises: KeyExerciseMetric[] = Array.from(exNameStats.values())
+    .sort((a, b) => b.cLogs.length - a.cLogs.length)
+    .slice(0, 8)
+    .map(({ displayName, cLogs, pLogs }) => {
+      const cWeighted = cLogs.filter((l) => Number(l.weight_kg) > 0);
+      const pWeighted = pLogs.filter((l) => Number(l.weight_kg) > 0);
+      const cMax = cWeighted.reduce((max, l) => (l.weight_kg > max ? l.weight_kg : max), 0);
+      const pMax = pWeighted.reduce((max, l) => (l.weight_kg > max ? l.weight_kg : max), 0);
+      const cAvg = cWeighted.length > 0 ? cWeighted.reduce((s, l) => s + l.weight_kg, 0) / cWeighted.length : 0;
+      const pAvg = pWeighted.length > 0 ? pWeighted.reduce((s, l) => s + l.weight_kg, 0) / pWeighted.length : 0;
 
-    keyExercises.push({
-      name: exName,
-      currentMaxKg: Math.round(cMax * 10) / 10,
-      previousMaxKg: Math.round(pMax * 10) / 10,
-      currentAvgKg: Math.round(cAvg * 10) / 10,
-      previousAvgKg: Math.round(pAvg * 10) / 10,
-      deltaPercent: deltaPct,
+      const hasPrev = pWeighted.length > 0 && pMax > 0;
+      const deltaPct = hasPrev ? Math.round(((cMax - pMax) / pMax) * 1000) / 10 : 0;
+
+      return {
+        name: displayName,
+        currentMaxKg: Math.round(cMax * 10) / 10,
+        previousMaxKg: Math.round(pMax * 10) / 10,
+        currentAvgKg: Math.round(cAvg * 10) / 10,
+        previousAvgKg: Math.round(pAvg * 10) / 10,
+        deltaPercent: deltaPct,
+      };
     });
+
+  // 5b. Serie temporale sessioni (per grafici trend volume & RPE) + Eventi rilevanti reali
+  const sortedCurrentSessions = [...currentSessions].sort(
+    (a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
+  );
+
+  const timeSeriesData = sortedCurrentSessions.map((sess) => {
+    const sLogs = currentLogs.filter((l) => l.session_id === sess.id && !l.is_warmup);
+    const vol = calcTotalVolume(sLogs);
+    const dt = new Date(sess.end_time || sess.start_time);
+    return {
+      label: sess.week_number ? `W${sess.week_number} ${sess.day_name || ''}`.trim() : dt.toLocaleDateString('it-IT', { day: '2-digit', month: 'short' }),
+      date: dt.toISOString().slice(0, 10),
+      volumeKg: Math.round(vol),
+      avgRpe: typeof sess.rpe === 'number' && sess.rpe > 0 ? sess.rpe : 0,
+      sessionsCount: 1,
+    };
+  });
+
+  const recentEvents: AthleteReportSummary['recentEvents'] = [];
+  sortedCurrentSessions.slice(-6).reverse().forEach((sess) => {
+    const dt = new Date(sess.end_time || sess.start_time);
+    const dateFormatted = dt.toLocaleDateString('it-IT', { day: '2-digit', month: 'short' });
+    if (isPainNote(sess.notes)) {
+      recentEvents.push({
+        id: `ev-pain-${sess.id}`,
+        dateFormatted,
+        title: `Fastidio in ${sess.day_name || 'Seduta'}`,
+        description: (sess.notes || '').replace(/\n?\[RISOLTO[^\]]*\]/gi, '').trim().slice(0, 140),
+        type: 'pain',
+      });
+    } else if (typeof sess.rpe === 'number' && sess.rpe >= 9) {
+      recentEvents.push({
+        id: `ev-rpe-${sess.id}`,
+        dateFormatted,
+        title: `Picco fatica RPE ${sess.rpe}/10`,
+        description: `${sess.day_name || 'Seduta'} ${sess.week_number ? `(W${sess.week_number})` : ''} completata ad effort massimale.`,
+        type: 'deload',
+      });
+    }
   });
 
   // 6. Calcolo Score Complessivo (0-100) — Allineato alla Formula Ufficiale Indice Aderenza (40/30/20/10)
@@ -706,8 +783,8 @@ export function buildAthleteReport(
     totalVolumeKg,
     keyExercises,
     muscleGroups,
-    timeSeriesData: [],
-    recentEvents: [],
+    timeSeriesData,
+    recentEvents,
     whatIsWorking,
     whatNeedsAttention,
     recommendedAction,

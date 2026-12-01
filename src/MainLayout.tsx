@@ -26,8 +26,6 @@ import { MessagesPage } from './pages/messages/MessagesPage';
 import { NutritionEstimatorPage } from './pages/nutrition/NutritionEstimatorPage';
 import { AnalysisReportsPage } from './pages/analytics/AnalysisReportsPage';
 import { NotificationsPage } from './pages/notifications/NotificationsPage';
-import { InboxAIPage } from './pages/inbox/InboxAIPage';
-import { ContentsHubPage } from './pages/contents/ContentsHubPage';
 import { NotificationToast } from './components/notifications/NotificationToast';
 import { useNotifications } from './context/NotificationsContext';
 import { useAthletes } from './context/AthletesContext';
@@ -60,21 +58,12 @@ const tabTitles: Record<NavigationTab, string> = {
   fabbisogno: 'Stima Fabbisogno Energetico',
   messaggi: 'Chat / Messaggi',
   notifiche: 'Centro Notifiche',
-  inbox_ai: 'Inbox AI & Brain Dump',
-  contenuti: 'Pipeline Contenuti Instagram',
-  libreria_contenuti: 'Libreria Contenuti Instagram',
 };
 
 const renderPage = (tab: NavigationTab, onNavigateToTab: (t: NavigationTab) => void): React.ReactNode => {
   switch (tab) {
     case 'dashboard':
       return <DashboardPage />;
-    case 'inbox_ai':
-      return <InboxAIPage />;
-    case 'contenuti':
-      return <ContentsHubPage />;
-    case 'libreria_contenuti':
-      return <ContentsHubPage initialView="list" initialStatus="published" />;
     case 'atleti':
       return <AthletesPage />;
     case 'pacchetti':
@@ -125,11 +114,7 @@ const renderPage = (tab: NavigationTab, onNavigateToTab: (t: NavigationTab) => v
   }
 };
 
-interface MainLayoutProps {
-  onOpenContentStudio?: () => void;
-}
-
-export const MainLayout: React.FC<MainLayoutProps> = ({ onOpenContentStudio }) => {
+export const MainLayout: React.FC = () => {
   const { activeTab, setActiveTab } = useApp();
   const { setSelectedAthleteId } = useAthletes();
   const { activeToast, clearActiveToast } = useNotifications();
@@ -190,7 +175,6 @@ export const MainLayout: React.FC<MainLayoutProps> = ({ onOpenContentStudio }) =
           onTabChange={setActiveTab}
           isOpenMobile={isMobileMenuOpen}
           onCloseMobile={() => setIsMobileMenuOpen(false)}
-          onOpenContentStudio={onOpenContentStudio}
         />
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full min-w-0 overflow-x-hidden">
           {renderPage(activeTab, setActiveTab)}

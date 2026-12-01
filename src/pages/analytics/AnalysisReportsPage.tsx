@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAthletes } from '../../context/AthletesContext';
 import { useWorkouts } from '../../context/WorkoutsContext';
+import { useExercises } from '../../context/ExercisesContext';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { supabase } from '../../lib/supabase';
@@ -27,7 +28,7 @@ import { TeamOverviewReportView, TeamViewMode } from './components/TeamOverviewR
 import { AthleteDetailReportView } from './components/AthleteDetailReportView';
 import { TeamOverviewSkeleton, AthleteDetailSkeleton } from './components/AnalyticsSkeletons';
 import { AICopilotActionModal, CopilotAlertContext } from '../dashboard/components/AICopilotActionModal';
-import { RawWorkoutSession, RawExerciseLogItem } from './components/AthleteWorkoutHistorySection';
+import { RawWorkoutSession, RawExerciseLogItem, ExerciseMeta } from './components/AthleteWorkoutHistorySection';
 
 // ─── CACHE GLOBALE IN MEMORIA (2 MINUTI TTL) ─────────────────────────────────
 interface AnalysisDataCache {
@@ -35,7 +36,7 @@ interface AnalysisDataCache {
   logs: RawExerciseLogItem[];
   assignments: RawAssignment[];
   exerciseNamesMap: Map<string, string>;
-  exerciseMetaMap: Map<string, { name: string; day_name?: string; week_number?: number; workout_id?: string }>;
+  exerciseMetaMap: Map<string, ExerciseMeta>;
   workoutDaysMap?: Record<string, string[]>;
   athleteIdsKey: string;
   timestamp: number;
@@ -55,6 +56,7 @@ export const AnalysisReportsPage: React.FC<AnalysisReportsPageProps> = ({
 }) => {
   const { athletes, selectedAthleteId: globalAthleteId, setSelectedAthleteId } = useAthletes();
   const { allAssignedWorkouts } = useWorkouts();
+  const { exercises: libraryExercises } = useExercises();
   const { setActiveTab, ownerProfile } = useApp();
   const { user } = useAuth();
   const { progressMap } = useAthletesWorkoutProgress(athletes, allAssignedWorkouts);
@@ -127,7 +129,7 @@ export const AnalysisReportsPage: React.FC<AnalysisReportsPageProps> = ({
   const [logs, setLogs] = useState<RawExerciseLogItem[]>(() => hasValidCache ? globalAnalysisCache!.logs : []);
   const [assignments, setAssignments] = useState<RawAssignment[]>(() => hasValidCache ? globalAnalysisCache!.assignments : []);
   const [exerciseNamesMap, setExerciseNamesMap] = useState<Map<string, string>>(() => hasValidCache ? globalAnalysisCache!.exerciseNamesMap : new Map());
-  const [exerciseMetaMap, setExerciseMetaMap] = useState<Map<string, { name: string; day_name?: string; week_number?: number; workout_id?: string }>>(() => hasValidCache ? globalAnalysisCache!.exerciseMetaMap : new Map());
+  const [exerciseMetaMap, setExerciseMetaMap] = useState<Map<string, ExerciseMeta>>(() => hasValidCache ? globalAnalysisCache!.exerciseMetaMap : new Map());
   const [workoutDaysMap, setWorkoutDaysMap] = useState<Record<string, string[]>>(() => (hasValidCache && globalAnalysisCache!.workoutDaysMap) ? globalAnalysisCache!.workoutDaysMap : {});
 
   // Stato caricamento: false se abbiamo la cache, true solo al primo caricamento a freddo
@@ -387,46 +389,56 @@ export const AnalysisReportsPage: React.FC<AnalysisReportsPageProps> = ({
       const sessionIds = Array.from(new Set(allSessions.map((s) => s.id).filter(Boolean)));
       let allLogs: RawExerciseLogItem[] = [];
       if (sessionIds.length > 0) {
-        // Carica tutti i log a blocchi da 100 sessioni per non incorrere nel limite URL/IN di Supabase
-        const CHUNK_SIZE = 100;
-        const logChunksPromises: Promise<{ data: Array<{
+        interface RawLogQueryRow {
           id: string;
           session_id: string;
           exercise_id: string;
           set_number: number;
           reps_completed?: number | null;
           weight_kg?: number | null;
+          rpe?: number | null;
+          rir?: number | null;
+          is_warmup?: boolean | null;
+          estimated_1rm?: number | null;
           notes?: string | null;
-        }> | null }>[] = [];
+        }
+
+        const fetchLogsChunk = async (chunk: string[]): Promise<RawLogQueryRow[]> => {
+          const enrichedRes = await supabase
+            .from('exercise_logs')
+            .select('id, session_id, exercise_id, set_number, reps_completed, weight_kg, rpe, rir, is_warmup, estimated_1rm, notes')
+            .in('session_id', chunk);
+
+          if (!enrichedRes.error && enrichedRes.data) {
+            return enrichedRes.data as unknown as RawLogQueryRow[];
+          }
+          // Fallback retrocompatibile prima della migration Phase 0
+          const baseRes = await supabase
+            .from('exercise_logs')
+            .select('id, session_id, exercise_id, set_number, reps_completed, weight_kg, notes')
+            .in('session_id', chunk);
+          return (baseRes.data || []) as unknown as RawLogQueryRow[];
+        };
+
+        const CHUNK_SIZE = 100;
+        const logChunksPromises: Promise<RawLogQueryRow[]>[] = [];
         for (let i = 0; i < sessionIds.length; i += CHUNK_SIZE) {
-          const chunk = sessionIds.slice(i, i + CHUNK_SIZE);
-          logChunksPromises.push(
-            Promise.resolve(
-              supabase
-                .from('exercise_logs')
-                .select(`
-                  id,
-                  session_id,
-                  exercise_id,
-                  set_number,
-                  reps_completed,
-                  weight_kg,
-                  notes
-                `)
-                .in('session_id', chunk)
-            )
-          );
+          logChunksPromises.push(fetchLogsChunk(sessionIds.slice(i, i + CHUNK_SIZE)));
         }
         const chunkResults = await Promise.all(logChunksPromises);
-        chunkResults.forEach((res) => {
-          if (res.data && res.data.length > 0) {
-            const mapped: RawExerciseLogItem[] = res.data.map((l) => ({
+        chunkResults.forEach((rows) => {
+          if (rows && rows.length > 0) {
+            const mapped: RawExerciseLogItem[] = rows.map((l) => ({
               id: l.id,
               session_id: l.session_id,
               exercise_id: l.exercise_id,
               set_number: l.set_number,
               reps_completed: l.reps_completed ?? 0,
               weight_kg: l.weight_kg ?? 0,
+              rpe: l.rpe ?? null,
+              rir: l.rir ?? null,
+              is_warmup: Boolean(l.is_warmup),
+              estimated_1rm: l.estimated_1rm ?? null,
               notes: l.notes || undefined,
             }));
             allLogs = allLogs.concat(mapped);
@@ -480,10 +492,10 @@ export const AnalysisReportsPage: React.FC<AnalysisReportsPageProps> = ({
       setLogs(allLogs);
 
       // Dizionario Nomi & Metadati Esercizi: unisci sia gli ID presenti nei log sia gli ID delle schede target
-      const logExIds = allLogs.map((l) => l.exercise_id).filter(Boolean);
+      const logExIds = allLogs.map((l) => l.exercise_id).filter(Boolean) as string[];
       const uniqueExIds = Array.from(new Set(logExIds));
-      let namesMap = new Map<string, string>();
-      let metaMap = new Map<string, { name: string; day_name?: string; week_number?: number; workout_id?: string }>();
+      const namesMap = new Map<string, string>();
+      const metaMap = new Map<string, ExerciseMeta>();
 
       interface WorkoutExerciseMetaRow {
         id: string;
@@ -491,49 +503,63 @@ export const AnalysisReportsPage: React.FC<AnalysisReportsPageProps> = ({
         day_name?: string;
         week_number?: number;
         workout_id?: string;
+        sets?: number;
+        reps_target?: string;
+        rir_target?: string;
+        rest_seconds?: number;
+        exercise_catalog_id?: string | null;
+        is_warmup?: boolean | null;
       }
 
+      const fetchWorkoutExercisesByColumn = async (
+        col: 'id' | 'workout_id',
+        values: string[]
+      ): Promise<WorkoutExerciseMetaRow[]> => {
+        const enrichedRes = await supabase
+          .from('workout_exercises')
+          .select('id, name, day_name, week_number, workout_id, sets, reps_target, rir_target, rest_seconds, exercise_catalog_id, is_warmup')
+          .in(col, values);
+
+        if (!enrichedRes.error && enrichedRes.data) {
+          return enrichedRes.data as unknown as WorkoutExerciseMetaRow[];
+        }
+        // Fallback retrocompatibile prima della migration Phase 0
+        const baseRes = await supabase
+          .from('workout_exercises')
+          .select('id, name, day_name, week_number, workout_id, sets, reps_target, rir_target, rest_seconds')
+          .in(col, values);
+        return (baseRes.data || []) as unknown as WorkoutExerciseMetaRow[];
+      };
+
       // Carica metadati da workout_exercises sia per targetWIds che per uniqueExIds
-      const weQueries: Promise<{ data: WorkoutExerciseMetaRow[] | null }>[] = [];
+      const weQueries: Promise<WorkoutExerciseMetaRow[]>[] = [];
       if (uniqueExIds.length > 0) {
-        // A blocchi da 100 per ID
         for (let i = 0; i < uniqueExIds.length; i += 100) {
-          const chunk = uniqueExIds.slice(i, i + 100);
-          weQueries.push(
-            Promise.resolve(
-              supabase
-                .from('workout_exercises')
-                .select('id, name, day_name, week_number, workout_id')
-                .in('id', chunk)
-            ) as Promise<{ data: WorkoutExerciseMetaRow[] | null }>
-          );
+          weQueries.push(fetchWorkoutExercisesByColumn('id', uniqueExIds.slice(i, i + 100)));
         }
       }
       if (targetWIds.length > 0) {
-        weQueries.push(
-          Promise.resolve(
-            supabase
-              .from('workout_exercises')
-              .select('id, name, day_name, week_number, workout_id')
-              .in('workout_id', targetWIds)
-          ) as Promise<{ data: WorkoutExerciseMetaRow[] | null }>
-        );
+        weQueries.push(fetchWorkoutExercisesByColumn('workout_id', targetWIds));
       }
 
       if (weQueries.length > 0) {
         const weResults = await Promise.all(weQueries);
-        weResults.forEach((res) => {
-          if (res.data) {
-            res.data.forEach((e: WorkoutExerciseMetaRow) => {
-              namesMap.set(e.id, e.name);
-              metaMap.set(e.id, {
-                name: e.name,
-                day_name: e.day_name,
-                week_number: e.week_number,
-                workout_id: e.workout_id,
-              });
+        weResults.forEach((rows) => {
+          rows.forEach((e) => {
+            namesMap.set(e.id, e.name);
+            metaMap.set(e.id, {
+              name: e.name,
+              day_name: e.day_name,
+              week_number: e.week_number,
+              workout_id: e.workout_id,
+              sets: e.sets,
+              reps_target: e.reps_target,
+              rir_target: e.rir_target,
+              rest_seconds: e.rest_seconds,
+              exercise_catalog_id: e.exercise_catalog_id ?? null,
+              is_warmup: Boolean(e.is_warmup),
             });
-          }
+          });
         });
         setExerciseNamesMap(namesMap);
         setExerciseMetaMap(metaMap);
@@ -1019,6 +1045,7 @@ export const AnalysisReportsPage: React.FC<AnalysisReportsPageProps> = ({
             sessions={sessions}
             logs={logs}
             exerciseMetaMap={exerciseMetaMap}
+            libraryExercises={libraryExercises}
             onDataUpdated={() => loadData(true)}
             onTimeframeChange={setTimeframe}
             onSelectAthlete={handleSelectAthlete}
