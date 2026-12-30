@@ -4,11 +4,9 @@ import {
   RotateCcw,
   WifiOff,
   CheckCircle2,
-  ChevronLeft,
   ChevronRight,
   ChevronDown,
   ChevronUp,
-  Calendar,
   ShieldCheck,
   AlertCircle,
   XCircle,
@@ -32,11 +30,9 @@ import {
   ActiveWorkoutDraft,
 } from '../../lib/offline/offlineWorkoutStorage';
 import { PwaInstallBanner } from '../../components/pwa/PwaInstallBanner';
-import { AthleteWorkoutHistory, SessionRow } from '../../components/athlete/AthleteWorkoutHistory';
+import { SessionRow } from '../../components/athlete/AthleteWorkoutHistory';
 import { AthleteQuestionnaireWizard } from '../../components/questionnaires/AthleteQuestionnaireWizard';
-import { AthleteAdherenceCard } from '../../components/athlete/AthleteAdherenceCard';
 import { getAthleteOnboardingResponse } from '../../services/questionnaireService';
-import { fetchAthleteAdherenceData, AdherenceScoreResult } from '../../services/adherenceService';
 import { AthleteOnboardingRecord } from '../../types/questionnaire';
 import { Sparkles } from 'lucide-react';
 import { ContractSignatureModal } from '../../components/contract/ContractSignatureModal';
@@ -138,71 +134,8 @@ const WorkoutDayList: React.FC<WorkoutDayListProps> = ({
 
   return (
     <div className="space-y-4 pt-1">
-      {/* ─── EVENTUALI NOTE / OBIETTIVI DEL COACH SULLA SCHEDA ─── */}
-      {cleanCoachDescription && (
-        <div className="rounded-2xl bg-[var(--color-panel)] border border-[var(--color-primary)]/30 px-3.5 py-2.5 shadow-sm">
-          <button
-            type="button"
-            onClick={() => setIsCoachNotesOpen((prev) => !prev)}
-            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <FileText className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
-              <span className="text-xs font-black text-[var(--color-text)] uppercase tracking-wider">
-                Indicazioni & Note del Coach
-              </span>
-            </div>
-            <div className="flex items-center gap-1 text-[11px] font-bold text-[var(--color-primary)] shrink-0">
-              <span>{isCoachNotesOpen ? 'Chiudi' : 'Leggi'}</span>
-              {isCoachNotesOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </div>
-          </button>
-          {isCoachNotesOpen && (
-            <p className="text-xs text-[var(--color-text-muted)] leading-relaxed whitespace-pre-line pt-2.5 mt-2 border-t border-[var(--color-border)]">
-              {cleanCoachDescription}
-            </p>
-          )}
-        </div>
-      )}
-
       {/* ─── SELETTORE SETTIMANE SCALABILE & TOUCH (SUPPORTA FINO A 12+ SETTIMANE) ─── */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 flex-wrap">
-            <Calendar className="w-4 h-4 text-[var(--color-primary)]" />
-            <h3 className="text-xs sm:text-sm font-black uppercase tracking-wider text-[var(--color-text)]">
-              Settimana {selectedWeek} di {totalWeeks}
-            </h3>
-            {selectedWeek === currentActiveWeek && (
-              <span className="px-2 py-0.5 rounded-full bg-[var(--color-primary)]/20 text-[var(--color-primary)] text-[10px] font-black border border-[var(--color-primary)]/30">
-                In corso
-              </span>
-            )}
-          </div>
-
-          {/* Frecce di Navigazione Rapida per scorrere qualsiasi numero di settimane (es. 1..12) */}
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={selectedWeek <= 1}
-              onClick={() => setSelectedWeek((prev) => Math.max(1, prev - 1))}
-              className="w-8 h-8 rounded-xl bg-[var(--color-panel)] hover:bg-[var(--color-surface-strong)] border border-[var(--color-panel-border)] disabled:opacity-25 disabled:pointer-events-none text-[var(--color-text)] flex items-center justify-center transition-all cursor-pointer shadow-sm active:scale-95"
-              title="Settimana precedente"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              disabled={selectedWeek >= totalWeeks}
-              onClick={() => setSelectedWeek((prev) => Math.min(totalWeeks, prev + 1))}
-              className="w-8 h-8 rounded-xl bg-[var(--color-panel)] hover:bg-[var(--color-surface-strong)] border border-[var(--color-panel-border)] disabled:opacity-25 disabled:pointer-events-none text-[var(--color-text)] flex items-center justify-center transition-all cursor-pointer shadow-sm active:scale-95"
-              title="Settimana successiva"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
         {/* Barra Pillole Compatta con Scroll Orizzontale Fluido */}
         <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar py-1 -mx-1 px-1 touch-pan-x scroll-smooth">
           {Array.from({ length: totalWeeks }, (_, idx) => {
@@ -237,6 +170,33 @@ const WorkoutDayList: React.FC<WorkoutDayListProps> = ({
           })}
         </div>
       </div>
+
+      {/* ─── EVENTUALI NOTE / OBIETTIVI DEL COACH SULLA SCHEDA ─── */}
+      {cleanCoachDescription && (
+        <div className="rounded-2xl bg-[var(--color-panel)] border border-[var(--color-primary)]/30 px-3.5 py-2.5 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setIsCoachNotesOpen((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <FileText className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
+              <span className="text-xs font-black text-[var(--color-text)] uppercase tracking-wider">
+                Indicazioni & Note del Coach
+              </span>
+            </div>
+            <div className="flex items-center gap-1 text-[11px] font-bold text-[var(--color-primary)] shrink-0">
+              <span>{isCoachNotesOpen ? 'Chiudi' : 'Leggi'}</span>
+              {isCoachNotesOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </div>
+          </button>
+          {isCoachNotesOpen && (
+            <p className="text-xs text-[var(--color-text-muted)] leading-relaxed whitespace-pre-line pt-2.5 mt-2 border-t border-[var(--color-border)]">
+              {cleanCoachDescription}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* ─── LISTA LINEARE DELLE SEDUTE (GIORNO PER GIORNO) ─── */}
       <div className="space-y-3 pt-1">
@@ -274,8 +234,6 @@ const WorkoutDayList: React.FC<WorkoutDayListProps> = ({
               : exercises.filter((ex) => matchDayNames(ex.day_name || '', dayName))
           );
 
-          const totalSetsInDay = resolvedDayExercises.reduce((acc, ex) => acc + (Number(ex.sets) || 3), 0);
-          const estMinutes = resolvedDayExercises.length > 0 ? Math.max(20, Math.round(totalSetsInDay * 2.5 + 8)) : 0;
           const isPreviewExpanded = expandedPreviewDay === dayName;
 
           return (
@@ -370,31 +328,6 @@ const WorkoutDayList: React.FC<WorkoutDayListProps> = ({
                         </span>
                       ) : null}
                     </div>
-
-                    {/* Metadati: Numero esercizi, Serie e Durata stimata */}
-                    {resolvedDayExercises.length > 0 ? (
-                      <div className="mt-1 flex items-center gap-1.5 flex-wrap text-xs font-bold text-[var(--color-text-muted)]">
-                        <span>{resolvedDayExercises.length} esercizi</span>
-                        <span className="opacity-50">•</span>
-                        <span>{totalSetsInDay} serie</span>
-                        <span className="opacity-50">•</span>
-                        <span className="text-[var(--color-primary)] flex items-center gap-1 font-black">
-                          <Clock className="w-3 h-3" /> ~{estMinutes} min
-                        </span>
-                      </div>
-                    ) : (
-                      <p className="text-sm font-medium text-[var(--color-text-muted)] mt-1 truncate">
-                        {isSkipped
-                          ? `Saltato: ${detail?.skip_reason || 'Motivi personali'}`
-                          : isDone
-                          ? 'Seduta già registrata'
-                          : isDraftForThisDay
-                          ? 'Sessione salvata in sospeso'
-                          : isNextUpcoming
-                          ? 'Pronta per essere svolta'
-                          : 'Seduta di allenamento'}
-                      </p>
-                    )}
                   </div>
                 </div>
 
@@ -674,52 +607,12 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
   const [isLoadingContract, setIsLoadingContract] = useState<boolean>(true);
   const [isContractModalOpen, setIsContractModalOpen] = useState<boolean>(false);
 
-  const [adherenceData, setAdherenceData] = useState<AdherenceScoreResult | null>(() => {
-    if (typeof window !== 'undefined' && athleteId) {
-      try {
-        const saved = localStorage.getItem(`ac_cached_adherence_${athleteId}`);
-        if (saved) return JSON.parse(saved);
-      } catch {}
-    }
-    return null;
-  });
-  const [isLoadingAdherence, setIsLoadingAdherence] = useState<boolean>(false);
-  const [isUpdatingAdherence, setIsUpdatingAdherence] = useState<boolean>(false);
-
-  // Caricamento in background non bloccante di Indice Aderenza & Onboarding
+  // Caricamento in background non bloccante di Onboarding & Contratto
   useEffect(() => {
     if (!athleteId) return;
     let isMounted = true;
 
-    // 1. Revalidazione silenziosa Indice Aderenza in background (rispetta la cache in memoria/locale)
-    const loadAdherence = (isBackground = true, force = false) => {
-      if (isBackground) {
-        setIsUpdatingAdherence(true);
-      } else if (!adherenceData) {
-        setIsLoadingAdherence(true);
-      }
-
-      fetchAthleteAdherenceData(athleteId, force)
-        .then((data) => {
-          if (isMounted) {
-            setAdherenceData(data);
-            try {
-              localStorage.setItem(`ac_cached_adherence_${athleteId}`, JSON.stringify(data));
-            } catch {}
-          }
-        })
-        .catch((e) => console.warn('[AthleteDashboard] Errore aderenza background:', e))
-        .finally(() => {
-          if (isMounted) {
-            setIsLoadingAdherence(false);
-            setIsUpdatingAdherence(false);
-          }
-        });
-    };
-
-    loadAdherence(Boolean(adherenceData), false);
-
-    // 2. Caricamento differito del questionario onboarding (dopo 300ms)
+    // 1. Caricamento differito del questionario onboarding (dopo 300ms)
     const onboardingTimer = setTimeout(() => {
       setIsLoadingOnboarding(true);
       getAthleteOnboardingResponse(athleteId)
@@ -732,7 +625,7 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
         });
     }, 300);
 
-    // 3. Caricamento contratto firmato & stato versione attiva
+    // 2. Caricamento contratto firmato & stato versione attiva
     getAthleteContractStatus(athleteId)
       .then((status) => {
         if (isMounted) {
@@ -757,15 +650,9 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
         }
       });
 
-    const handleAdherenceRefresh = () => loadAdherence(true, true);
-    window.addEventListener('athlete_draft_updated', handleAdherenceRefresh);
-    window.addEventListener('pending_sync_queue_updated', handleAdherenceRefresh);
-
     return () => {
       isMounted = false;
       clearTimeout(onboardingTimer);
-      window.removeEventListener('athlete_draft_updated', handleAdherenceRefresh);
-      window.removeEventListener('pending_sync_queue_updated', handleAdherenceRefresh);
     };
   }, [athleteId]);
 
@@ -940,12 +827,8 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
     return sorted[0];
   }, [myAssignedWorkouts]);
 
-  const memoizedAthleteIds = useMemo(() => {
-    return Array.from(new Set([firstAssigned?.athlete_id, user?.athleteId, user?.id].filter(Boolean) as string[]));
-  }, [firstAssigned?.athlete_id, user?.athleteId, user?.id]);
-
   // ─── STATO PROGRESSO CENTRALIZZATO NEL PARENT (NON SI SMONTA MAI) ───────────
-  const [cachedSessionsForHistory, setCachedSessionsForHistory] = useState<SessionRow[]>(() => {
+  const [, setCachedSessionsForHistory] = useState<SessionRow[]>(() => {
     if (typeof window !== 'undefined') {
       try {
         const athId = user?.athleteId || user?.id || athleteId;
@@ -1471,16 +1354,7 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
         </div>
       )}
 
-      {/* ─── 2. INDICE ADERENZA AL PERCORSO (STALE-WHILE-REVALIDATE IMMEDIATO) ─── */}
-      {adherenceData && (
-        <AthleteAdherenceCard
-          adherence={adherenceData}
-          loading={isLoadingAdherence}
-          isUpdating={isUpdatingAdherence}
-        />
-      )}
-
-      {/* ─── 3. BANNER MODALITÀ OFFLINE E CODA SINCRONIZZAZIONE ─── */}
+      {/* ─── 2. BANNER MODALITÀ OFFLINE E CODA SINCRONIZZAZIONE ─── */}
       {!isOnline && (
         <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between text-xs text-amber-300 shadow-sm">
           <div className="flex items-center gap-2.5">
@@ -1545,16 +1419,6 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
           />
         </div>
       )}
-
-      {/* ─── 5. STORICO ALLENAMENTI COMPLETATI (RAGGRUPPATO PER SCHEDA -> SETTIMANA) ─── */}
-      <AthleteWorkoutHistory
-        athleteId={athleteId}
-        athleteIds={memoizedAthleteIds}
-        activeWorkoutId={firstAssigned?.workout_id}
-        activeWorkoutTitle={firstAssigned?.workout?.title}
-        activeAssignedDate={firstAssigned?.assigned_date || firstAssigned?.start_date}
-        initialSessions={cachedSessionsForHistory}
-      />
 
       {/* Modale Firma Rapida Contratto */}
       {athleteId && (

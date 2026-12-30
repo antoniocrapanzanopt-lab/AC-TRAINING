@@ -24,6 +24,9 @@ import { getActiveWorkoutDraft } from '../../lib/offline/offlineWorkoutStorage';
 import { useMetrics } from '../../context/MetricsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { useToast } from '../../context/ToastContext';
+import { useCommunications } from '../../context/CommunicationsContext';
+import { STORAGE_KEYS } from '../../config/storageKeys';
+import { getStorageItem } from '../../lib/storage';
 import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
 
 export const AthleteLayout: React.FC = () => {
@@ -40,8 +43,10 @@ export const AthleteLayout: React.FC = () => {
   } = useCoachPreview();
   const { athletes } = useAthletes();
   const { metrics, getAthleteScheduleState } = useMetrics();
+  const { broadcasts } = useCommunications();
   const { effectiveTheme, accentColor, savePreferences } = useTheme();
   const { showSuccess } = useToast();
+  const [dismissedPopupId, setDismissedPopupId] = useState<string | null>(null);
 
   const handleToggleTheme = () => {
     const nextMode: 'dark' | 'light' = effectiveTheme === 'dark' ? 'light' : 'dark';
@@ -122,6 +127,67 @@ export const AthleteLayout: React.FC = () => {
     return scheduleState.isDueToday || scheduleState.isOverdue;
   }, [athleteId, metrics, getAthleteScheduleState]);
 
+  // 5. Avvisi non letti dal Coach (illumina la tab Avvisi + popup all'apertura)
+  const unreadBroadcasts = useMemo(() => {
+    const deletedIds = new Set(getStorageItem<string[]>(STORAGE_KEYS.DELETED_BROADCAST_IDS, []));
+    const deletedTitles = new Set(
+      getStorageItem<string[]>(STORAGE_KEYS.DELETED_BROADCAST_TITLES, []).map((t) =>
+        t.toLowerCase().trim()
+      )
+    );
+
+    return broadcasts
+      .filter((b) => {
+        if (b.status !== 'sent') return false;
+        if (deletedIds.has(b.id)) return false;
+        const cleanTitle = (b.title || '')
+          .replace(/^broadcast:\s*/i, '')
+          .replace(/^comunicazione:\s*/i, '')
+          .toLowerCase()
+          .trim();
+        if (deletedTitles.has(cleanTitle) || deletedTitles.has((b.title || '').toLowerCase().trim())) {
+          return false;
+        }
+        const rec = b.recipients?.find((r) => r.athleteId === athleteId);
+        return rec?.status !== 'read' && rec?.status !== 'confirmed';
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.sentAt || b.createdAt).getTime() -
+          new Date(a.sentAt || a.createdAt).getTime()
+      );
+  }, [broadcasts, athleteId]);
+
+  const latestUnreadBroadcast = unreadBroadcasts[0] || null;
+  const isPopupVisible = Boolean(
+    latestUnreadBroadcast &&
+      activeTab !== 'messages' &&
+      !activeWorkout &&
+      dismissedPopupId !== latestUnreadBroadcast.id &&
+      (() => {
+        try {
+          return sessionStorage.getItem(`ac_dismissed_avviso_${latestUnreadBroadcast.id}`) !== 'true';
+        } catch {
+          return true;
+        }
+      })()
+  );
+
+  const handleDismissBroadcastPopup = () => {
+    if (!latestUnreadBroadcast) return;
+    try {
+      sessionStorage.setItem(`ac_dismissed_avviso_${latestUnreadBroadcast.id}`, 'true');
+    } catch {
+      // ignore storage errors
+    }
+    setDismissedPopupId(latestUnreadBroadcast.id);
+  };
+
+  const handleOpenBroadcastFromPopup = () => {
+    handleDismissBroadcastPopup();
+    setActiveTab('messages');
+  };
+
   if (activeWorkout) {
     return (
       <>
@@ -162,6 +228,7 @@ export const AthleteLayout: React.FC = () => {
       id: 'messages',
       label: 'Avvisi',
       icon: Megaphone,
+      badgeCount: unreadBroadcasts.length,
     },
     {
       id: 'profile',
@@ -212,16 +279,16 @@ export const AthleteLayout: React.FC = () => {
       )}
 
       {/* ─── TOP APP BAR ATLETA CON SUPPORTO SAFE AREA NOTCH / DYNAMIC ISLAND iOS ─── */}
-      <header className={`sticky ${isReadOnlyPreview ? 'top-[49px] sm:top-[45px]' : 'top-0'} z-30 bg-[var(--color-surface)] px-4 sm:px-6 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between transition-colors duration-200`}>
-        <div className="flex items-center gap-3">
-          <div className="force-dark w-11 h-11 rounded-full bg-zinc-950 border-2 border-amber-400 shadow-md shadow-amber-500/10 shrink-0 flex items-center justify-center relative overflow-hidden">
+      <header className={`${isReadOnlyPreview ? 'relative' : 'sticky top-0'} z-30 bg-[var(--color-surface)] px-3.5 sm:px-6 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between gap-2.5 transition-colors duration-200`}>
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+          <div className="force-dark w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-zinc-950 border-2 border-amber-400 shadow-md shadow-amber-500/10 shrink-0 flex items-center justify-center relative overflow-hidden">
             <img src="/ac-logo-transparent.png" alt="AC" className="w-full h-full object-contain scale-105" />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h1 className="font-black text-base sm:text-lg tracking-tight text-[var(--color-text)] leading-tight truncate">
               AC Coaching
             </h1>
-            <p className="text-[11px] text-[var(--color-text-muted)] font-semibold flex items-center gap-1.5 mt-0.5 truncate">
+            <p className="text-[11px] text-[var(--color-text-muted)] font-semibold flex items-center gap-1.5 mt-0.5 min-w-0">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
               <span className="truncate">{currentAthlete?.fullName || user?.name || user?.email || 'Portale Atleta'}</span>
             </p>
@@ -229,23 +296,23 @@ export const AthleteLayout: React.FC = () => {
         </div>
 
         {/* Toggle rapido tema Chiaro/Scuro + Logout */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={handleToggleTheme}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--color-surface-strong)] hover:border-amber-400/60 text-[var(--color-text)] border border-[var(--color-border)] rounded-xl text-xs font-bold transition-all cursor-pointer shadow-sm"
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 bg-[var(--color-surface-strong)] hover:border-amber-400/60 text-[var(--color-text)] border border-[var(--color-border)] rounded-xl text-xs font-bold transition-all cursor-pointer shadow-sm"
             title={effectiveTheme === 'dark' ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
             aria-label={effectiveTheme === 'dark' ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
           >
             {effectiveTheme === 'dark' ? (
               <>
                 <Sun className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>Chiaro</span>
+                <span className="hidden sm:inline">Chiaro</span>
               </>
             ) : (
               <>
                 <Moon className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>Scuro</span>
+                <span className="hidden sm:inline">Scuro</span>
               </>
             )}
           </button>
@@ -321,6 +388,9 @@ export const AthleteLayout: React.FC = () => {
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
+            const isLitAlertTab = Boolean(
+              item.id === 'messages' && !isActive && item.badgeCount && item.badgeCount > 0
+            );
 
             return (
               <button
@@ -330,11 +400,21 @@ export const AthleteLayout: React.FC = () => {
                 className={`flex flex-col items-center justify-center py-2 px-1 rounded-2xl transition-all duration-200 cursor-pointer select-none active:scale-95 min-h-[54px] relative ${
                   isActive
                     ? 'bg-amber-400 text-slate-950 font-black shadow-lg shadow-amber-400/25'
+                    : isLitAlertTab
+                    ? 'bg-cyan-400/20 text-cyan-300 border border-cyan-400/70 font-black shadow-[0_0_20px_rgba(34,211,238,0.45)] animate-pulse'
                     : 'text-slate-200 hover:text-white hover:bg-slate-800/70 font-semibold'
                 }`}
               >
                 <div className="relative flex items-center justify-center mb-1">
-                  <Icon className={`w-5 h-5 shrink-0 transition-transform ${isActive ? 'stroke-[2.5] text-slate-950 scale-105' : 'text-slate-200'}`} />
+                  <Icon
+                    className={`w-5 h-5 shrink-0 transition-transform ${
+                      isActive
+                        ? 'stroke-[2.5] text-slate-950 scale-105'
+                        : isLitAlertTab
+                        ? 'stroke-[2.5] text-cyan-300'
+                        : 'text-slate-200'
+                    }`}
+                  />
                   
                   {/* Badge Numerico Messaggi Non Letti */}
                   {Boolean(item.badgeCount && item.badgeCount > 0) && (
@@ -342,7 +422,7 @@ export const AthleteLayout: React.FC = () => {
                       className={`absolute -top-1.5 -right-2.5 min-w-[17px] h-[17px] px-1 rounded-full text-[10px] font-black flex items-center justify-center shadow-md border ${
                         isActive
                           ? 'bg-slate-950 text-amber-400 border-amber-400'
-                          : 'bg-rose-500 text-white border-slate-950'
+                          : 'bg-cyan-400 text-zinc-950 border-slate-950'
                       }`}
                     >
                       {item.badgeCount! > 9 ? '9+' : item.badgeCount}
@@ -361,9 +441,15 @@ export const AthleteLayout: React.FC = () => {
                   )}
                 </div>
 
-                <span className={`leading-tight text-[11px] truncate max-w-full text-center tracking-tight ${
-                  isActive ? 'font-black text-slate-950' : 'font-bold text-slate-200'
-                }`}>
+                <span
+                  className={`leading-tight text-[11px] truncate max-w-full text-center tracking-tight ${
+                    isActive
+                      ? 'font-black text-slate-950'
+                      : isLitAlertTab
+                      ? 'font-black text-cyan-300'
+                      : 'font-bold text-slate-200'
+                  }`}
+                >
                   {item.label}
                 </span>
               </button>
@@ -371,6 +457,67 @@ export const AthleteLayout: React.FC = () => {
           })}
         </nav>
       </div>
+
+      {/* ─── POPUP NOTIFICA NUOVO AVVISO ALL'APERTURA DELL'APP ─── */}
+      {isPopupVisible && latestUnreadBroadcast && (
+        <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-sm rounded-2xl bg-[var(--color-panel)] border border-cyan-400/50 shadow-2xl p-5 space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-cyan-400/15 border border-cyan-400/35 flex items-center justify-center text-cyan-400 shrink-0">
+                <Megaphone className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <span className="text-[10px] font-black uppercase tracking-wider text-cyan-500 dark:text-cyan-400 block">
+                  {unreadBroadcasts.length > 1
+                    ? `${unreadBroadcasts.length} nuovi avvisi dal Coach`
+                    : 'Nuovo avviso dal Coach'}
+                </span>
+                <span className="text-[11px] text-[var(--color-text-muted)] font-medium">
+                  {new Date(
+                    latestUnreadBroadcast.sentAt || latestUnreadBroadcast.createdAt
+                  ).toLocaleDateString('it-IT', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-base font-black text-[var(--color-text)] leading-snug">
+                {(latestUnreadBroadcast.title || '').replace(/^broadcast:\s*/i, '')}
+              </h3>
+              {latestUnreadBroadcast.message &&
+                !latestUnreadBroadcast.message.trim().startsWith('Canali:') && (
+                  <p className="text-xs text-[var(--color-text-muted)] line-clamp-3 leading-relaxed">
+                    {latestUnreadBroadcast.message
+                      .replace(/[#*_`]/g, '')
+                      .replace(/\s+/g, ' ')
+                      .trim()}
+                  </p>
+                )}
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleDismissBroadcastPopup}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--color-surface-strong)] hover:bg-[var(--color-surface)] border border-[var(--color-border)] text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-text)] transition-colors cursor-pointer"
+              >
+                Più tardi
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenBroadcastFromPopup}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-zinc-950 text-xs font-black transition-all shadow-sm cursor-pointer"
+              >
+                Leggi subito
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

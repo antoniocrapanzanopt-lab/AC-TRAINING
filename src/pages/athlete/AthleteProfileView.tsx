@@ -121,7 +121,7 @@ export const AthleteProfileView: React.FC<AthleteProfileViewProps> = ({
   }
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto pb-32 font-sans">
+    <div className="space-y-6 max-w-4xl mx-auto pb-4 font-sans">
       {/* 1. Header Profilo Atleta */}
       <div className="p-6 rounded-3xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] shadow-md flex flex-col sm:flex-row items-center sm:items-start gap-5">
         <div className="w-16 h-16 rounded-full bg-[var(--color-primary)] text-zinc-950 font-black text-xl flex items-center justify-center shadow-md shadow-[var(--color-primary)]/20 shrink-0">

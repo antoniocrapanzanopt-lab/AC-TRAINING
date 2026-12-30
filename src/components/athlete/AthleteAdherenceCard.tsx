@@ -70,7 +70,7 @@ export const AthleteAdherenceCard: React.FC<AthleteAdherenceCardProps> = ({
             </div>
             {/* Mini barra di avanzamento inline quando chiuso */}
             <div className="flex items-center gap-2 mt-1">
-              <div className="h-1.5 w-24 sm:w-36 bg-[var(--color-surface-strong)] rounded-full overflow-hidden border border-[var(--color-border)] shrink-0">
+              <div className="h-1.5 w-full max-w-[140px] bg-[var(--color-surface-strong)] rounded-full overflow-hidden border border-[var(--color-border)]">
                 <div
                   className={`h-full rounded-full transition-all duration-500 ${progressGradient}`}
                   style={{ width: `${Math.max(5, score)}%` }}
@@ -104,7 +104,7 @@ export const AthleteAdherenceCard: React.FC<AthleteAdherenceCardProps> = ({
           </p>
 
           {/* ── MINI BREAKDOWN COMPATTO (4 PILASTRI UFFICIALI) ── */}
-          <div className="grid grid-cols-4 gap-1.5 text-center">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
             <div className="bg-[var(--color-panel)] p-2 rounded-xl border border-[var(--color-border)]/60">
               <span className="text-[10px] font-black uppercase tracking-wider text-[var(--color-text-muted)] block">Sedute</span>
               <span className="text-xs font-black font-mono text-[var(--color-primary)]">{pillars.workouts.score}%</span>

@@ -484,7 +484,7 @@ export const AthleteNutritionDashboard: React.FC<AthleteNutritionDashboardProps>
               {/* Obiettivo */}
               <div className="space-y-1.5">
                 <label className="text-[11px] font-bold text-[var(--color-text-muted)] uppercase">Obiettivo Nutrizionale</label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {(['cutting', 'maintenance', 'bulking'] as NutritionGoal[]).map((g) => (
                     <button
                       key={g}
@@ -533,7 +533,7 @@ export const AthleteNutritionDashboard: React.FC<AthleteNutritionDashboardProps>
               </div>
 
               {/* Grammi Macro */}
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3">
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold text-sky-500 uppercase">Proteine (g)</label>
                   <input

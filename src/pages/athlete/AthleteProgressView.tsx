@@ -26,6 +26,8 @@ import { AthleteNutritionDashboard } from '../../components/athlete/AthleteNutri
 import { AthleteNutritionEstimator } from '../../components/athlete/AthleteNutritionEstimator';
 import { BeforeAfterSection } from '../../components/metrics/BeforeAfterSection';
 import { AthleteWorkoutHistory } from '../../components/athlete/AthleteWorkoutHistory';
+import { AthleteAdherenceCard } from '../../components/athlete/AthleteAdherenceCard';
+import { fetchAthleteAdherenceData, AdherenceScoreResult } from '../../services/adherenceService';
 
 interface AthleteProgressViewProps {
   targetAthleteId?: string;
@@ -82,6 +84,63 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({
   const currentAthlete = useMemo(() => {
     return athletes.find(a => a.id === athleteId);
   }, [athletes, athleteId]);
+
+  const [adherenceData, setAdherenceData] = useState<AdherenceScoreResult | null>(null);
+  const [isLoadingAdherence, setIsLoadingAdherence] = useState<boolean>(false);
+  const [isUpdatingAdherence, setIsUpdatingAdherence] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!athleteId) return;
+    let isMounted = true;
+
+    let cached: AdherenceScoreResult | null = null;
+    try {
+      const saved = localStorage.getItem(`ac_cached_adherence_${athleteId}`);
+      if (saved) cached = JSON.parse(saved);
+    } catch {}
+    setAdherenceData(cached);
+
+    const loadAdherence = (isBackground: boolean, force = false) => {
+      if (isBackground) {
+        setIsUpdatingAdherence(true);
+      } else {
+        setIsLoadingAdherence(true);
+      }
+
+      fetchAthleteAdherenceData(athleteId, force)
+        .then((data) => {
+          if (isMounted) {
+            setAdherenceData(data);
+            try {
+              localStorage.setItem(`ac_cached_adherence_${athleteId}`, JSON.stringify(data));
+            } catch {}
+          }
+        })
+        .catch((e) => console.warn('[AthleteProgressView] Errore aderenza background:', e))
+        .finally(() => {
+          if (isMounted) {
+            setIsLoadingAdherence(false);
+            setIsUpdatingAdherence(false);
+          }
+        });
+    };
+
+    loadAdherence(Boolean(cached), false);
+
+    const handleAdherenceRefresh = () => loadAdherence(true, true);
+    window.addEventListener('athlete_draft_updated', handleAdherenceRefresh);
+    window.addEventListener('pending_sync_queue_updated', handleAdherenceRefresh);
+    window.addEventListener('athlete_workout_completed', handleAdherenceRefresh);
+    window.addEventListener('athlete_workout_skipped', handleAdherenceRefresh);
+
+    return () => {
+      isMounted = false;
+      window.removeEventListener('athlete_draft_updated', handleAdherenceRefresh);
+      window.removeEventListener('pending_sync_queue_updated', handleAdherenceRefresh);
+      window.removeEventListener('athlete_workout_completed', handleAdherenceRefresh);
+      window.removeEventListener('athlete_workout_skipped', handleAdherenceRefresh);
+    };
+  }, [athleteId]);
 
   useEffect(() => {
     if (athleteId) {
@@ -270,61 +329,72 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({
         </div>
       </div>
 
+      {/* INDICE ADERENZA AL PERCORSO */}
+      {adherenceData && (
+        <AthleteAdherenceCard
+          adherence={adherenceData}
+          loading={isLoadingAdherence}
+          isUpdating={isUpdatingAdherence}
+        />
+      )}
+
       {/* SOTTO-NAVIGAZIONE TAB SIMMETRICA & ERGONOMICA A 4 TAB */}
-      <div className="grid grid-cols-4 gap-1.5 bg-[var(--color-surface-strong)] p-1.5 rounded-2xl border border-[var(--color-border)] text-xs font-bold shadow-xs">
+      <div className="grid grid-cols-4 gap-1 sm:gap-1.5 bg-[var(--color-surface-strong)] p-1 sm:p-1.5 rounded-2xl border border-[var(--color-border)] text-xs font-bold shadow-xs">
         <button
           type="button"
           onClick={() => setActiveTab('checkin')}
-          className={`py-2.5 px-1 sm:px-2 rounded-xl text-center transition-all cursor-pointer select-none flex items-center justify-center gap-1 sm:gap-1.5 relative ${
+          className={`py-2 sm:py-2.5 px-1 sm:px-2 rounded-xl text-center transition-all cursor-pointer select-none flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 relative min-w-0 ${
             activeTab === 'checkin'
               ? 'bg-[var(--color-primary)] text-slate-950 font-black shadow-md shadow-[var(--color-primary)]/20'
               : 'text-slate-700 dark:text-slate-300 font-bold hover:text-slate-950 dark:hover:text-white hover:bg-[var(--color-panel)]'
           }`}
         >
           <Ruler className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate text-[11px] sm:text-xs">Misure</span>
+          <span className="truncate text-[10px] sm:text-xs max-w-full">Misure</span>
           {(scheduleState.isDueToday || scheduleState.isOverdue) && (
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0 absolute top-1.5 right-1.5 sm:static" />
           )}
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('fabbisogno')}
-          className={`py-2.5 px-1 sm:px-2 rounded-xl text-center transition-all cursor-pointer select-none flex items-center justify-center gap-1 sm:gap-1.5 ${
+          className={`py-2 sm:py-2.5 px-1 sm:px-2 rounded-xl text-center transition-all cursor-pointer select-none flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-w-0 ${
             activeTab === 'fabbisogno'
               ? 'bg-[var(--color-primary)] text-slate-950 font-black shadow-md shadow-[var(--color-primary)]/20'
               : 'text-slate-700 dark:text-slate-300 font-bold hover:text-slate-950 dark:hover:text-white hover:bg-[var(--color-panel)]'
           }`}
         >
           <Flame className="w-3.5 h-3.5 shrink-0 text-amber-500" />
-          <span className="truncate text-[11px] sm:text-xs">Macro</span>
+          <span className="truncate text-[10px] sm:text-xs max-w-full">Macro</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('records')}
-          className={`py-2.5 px-1 sm:px-2 rounded-xl text-center transition-all cursor-pointer select-none flex items-center justify-center gap-1 sm:gap-1.5 ${
+          className={`py-2 sm:py-2.5 px-1 sm:px-2 rounded-xl text-center transition-all cursor-pointer select-none flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-w-0 ${
             activeTab === 'records'
               ? 'bg-[var(--color-primary)] text-slate-950 font-black shadow-md shadow-[var(--color-primary)]/20'
               : 'text-slate-700 dark:text-slate-300 font-bold hover:text-slate-950 dark:hover:text-white hover:bg-[var(--color-panel)]'
           }`}
         >
           <Award className="w-3.5 h-3.5 shrink-0 text-amber-500" />
-          <span className="truncate text-[11px] sm:text-xs">1RM ({topPRs.length})</span>
+          <span className="truncate text-[10px] sm:text-xs max-w-full">
+            1RM<span className="hidden sm:inline"> ({topPRs.length})</span>
+          </span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveTab('foto')}
-          className={`py-2.5 px-1 sm:px-2 rounded-xl text-center transition-all cursor-pointer select-none flex items-center justify-center gap-1 sm:gap-1.5 ${
+          className={`py-2 sm:py-2.5 px-1 sm:px-2 rounded-xl text-center transition-all cursor-pointer select-none flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 min-w-0 ${
             activeTab === 'foto'
               ? 'bg-[var(--color-primary)] text-slate-950 font-black shadow-md shadow-[var(--color-primary)]/20'
               : 'text-slate-700 dark:text-slate-300 font-bold hover:text-slate-950 dark:hover:text-white hover:bg-[var(--color-panel)]'
           }`}
         >
           <Camera className="w-3.5 h-3.5 shrink-0 text-purple-500" />
-          <span className="truncate text-[11px] sm:text-xs">Foto</span>
+          <span className="truncate text-[10px] sm:text-xs max-w-full">Foto</span>
         </button>
       </div>
 
@@ -406,8 +476,8 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({
               </button>
             </div>
 
-            {/* Dettagli sintetici rituale (3 colonne compatte su mobile) */}
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800/80 text-xs">
+            {/* Dettagli sintetici rituale */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-800/80 text-xs">
               <div className="bg-white/95 dark:bg-slate-900/70 p-2 sm:p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-center sm:text-left shadow-xs">
                 <span className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-extrabold block truncate tracking-wider">Ultimo Check</span>
                 <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm">
@@ -422,7 +492,7 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({
                 </span>
               </div>
 
-              <div className="bg-white/95 dark:bg-slate-900/70 p-2 sm:p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-center sm:text-left shadow-xs">
+              <div className="col-span-2 sm:col-span-1 bg-white/95 dark:bg-slate-900/70 p-2 sm:p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-center sm:text-left shadow-xs">
                 <span className="text-[10px] text-slate-600 dark:text-slate-400 uppercase font-extrabold block truncate tracking-wider">Foto</span>
                 <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm truncate block">
                   {scheduleConfig?.photo_requirement === 'mandatory'
@@ -606,31 +676,33 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({
         <div className="space-y-4 sm:space-y-6">
           {/* Switch interno: Piano Nutrizionale Attivo / Calcolatore Stima */}
           <div className="flex justify-center">
-            <div className="inline-flex bg-[var(--color-surface-strong)] p-1 rounded-2xl border border-[var(--color-border)] gap-1 text-xs shadow-sm">
+            <div className="grid grid-cols-2 w-full sm:w-auto sm:inline-flex bg-[var(--color-surface-strong)] p-1 rounded-2xl border border-[var(--color-border)] gap-1 text-xs shadow-sm">
               <button
                 type="button"
                 onClick={() => setNutritionSubView('piano')}
-                className={`px-3.5 sm:px-5 py-2 rounded-xl font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                className={`px-3 sm:px-5 py-2.5 sm:py-2 rounded-xl font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 min-w-0 ${
                   nutritionSubView === 'piano'
                     ? 'bg-[var(--color-primary)] text-slate-950 font-black shadow-md'
                     : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                 }`}
               >
-                <Flame className="w-4 h-4" />
-                <span>Piano Nutrizionale Attivo</span>
+                <Flame className="w-4 h-4 shrink-0" />
+                <span className="truncate sm:hidden">Piano Attivo</span>
+                <span className="hidden sm:inline">Piano Nutrizionale Attivo</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setNutritionSubView('stima')}
-                className={`px-3.5 sm:px-5 py-2 rounded-xl font-bold transition-all cursor-pointer flex items-center gap-2 ${
+                className={`px-3 sm:px-5 py-2.5 sm:py-2 rounded-xl font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 min-w-0 ${
                   nutritionSubView === 'stima'
                     ? 'bg-[var(--color-primary)] text-slate-950 font-black shadow-md'
                     : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
                 }`}
               >
-                <Scale className="w-4 h-4" />
-                <span>Calcolatore Fabbisogno (TDEE/BMR)</span>
+                <Scale className="w-4 h-4 shrink-0" />
+                <span className="truncate sm:hidden">Calcolatore</span>
+                <span className="hidden sm:inline">Calcolatore Fabbisogno (TDEE/BMR)</span>
               </button>
             </div>
           </div>

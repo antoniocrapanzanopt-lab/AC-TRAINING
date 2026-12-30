@@ -354,7 +354,7 @@ export const ExerciseHistoryModal: React.FC<ExerciseHistoryModalProps> = ({
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {sess.workoutTitle && (
-                        <span className="text-[10px] font-semibold text-[var(--color-text-muted)] truncate max-w-[230px]">
+                        <span className="text-[10px] font-semibold text-[var(--color-text-muted)] truncate min-w-0 max-w-full sm:max-w-[230px]">
                           {sess.workoutTitle}
                         </span>
                       )}

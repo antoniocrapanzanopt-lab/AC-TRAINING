@@ -316,7 +316,7 @@ export const AthleteNutritionEstimator: React.FC<AthleteNutritionEstimatorProps>
         </div>
 
         {/* Peso, Altezza, Età */}
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
           <div>
             <label className="block text-[10px] font-black uppercase tracking-wider text-[var(--color-text-muted)] mb-1">
               Peso (kg)
@@ -432,7 +432,7 @@ export const AthleteNutritionEstimator: React.FC<AthleteNutritionEstimatorProps>
           <label className="block text-[10px] font-black uppercase tracking-wider text-[var(--color-text-muted)]">
             Tuo Obiettivo Attuale
           </label>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             {(Object.keys(GOAL_OFFSETS) as NutritionGoal[]).map((key) => {
               const g = GOAL_OFFSETS[key];
               const isSelected = goal === key;
@@ -620,7 +620,7 @@ export const AthleteNutritionEstimator: React.FC<AthleteNutritionEstimatorProps>
           </div>
 
           {/* 3 Card Macro */}
-          <div className="grid grid-cols-3 gap-2.5 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
             {/* Proteine */}
             <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-center space-y-0.5">
               <span className="text-[10px] font-black uppercase text-rose-500 block">🥩 Proteine</span>
