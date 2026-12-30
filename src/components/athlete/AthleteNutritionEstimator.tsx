@@ -181,37 +181,40 @@ export const AthleteNutritionEstimator: React.FC<AthleteNutritionEstimatorProps>
   // ─── SCHERMATA PRELIMINARE: GATE DISCLAIMER ───
   if (!hasAcceptedDisclaimer) {
     return (
-      <div className="space-y-6 animate-in fade-in zoom-in-95 duration-200">
-        <div className="p-6 sm:p-8 rounded-3xl bg-rose-500/10 border-2 border-rose-500/50 shadow-xl space-y-6">
-          
-          <div className="flex items-center gap-3.5 border-b border-rose-500/30 pb-4">
-            <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-500 shrink-0 shadow-sm">
-              <AlertTriangle className="w-6 h-6 animate-pulse text-rose-500" />
+      <div className="animate-in fade-in duration-200">
+        <div className="p-5 sm:p-6 rounded-2xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] shadow-sm space-y-4">
+          <div className="flex items-center gap-3 pb-3.5 border-b border-[var(--color-border)]">
+            <div className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
+              <AlertTriangle className="w-5 h-5" />
             </div>
-            <div>
-              <span className="text-[10px] font-black uppercase tracking-widest text-rose-500 block">
-                Presa Visione Obbligatoria
+            <div className="min-w-0">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-red-400 block">
+                Presa visione obbligatoria
               </span>
-              <h3 className="text-base sm:text-lg font-black text-[var(--color-text)] uppercase tracking-tight">
-                Avvertenza Legale & Consapevolezza
+              <h3 className="text-base sm:text-lg font-black text-[var(--color-text)] tracking-tight">
+                Avvertenza legale & consapevolezza
               </h3>
             </div>
           </div>
 
-          <div className="p-4 rounded-2xl bg-[var(--color-panel)] border border-rose-500/30 text-xs sm:text-sm text-[var(--color-text)] leading-relaxed space-y-3 font-medium shadow-sm">
-            <p>
-              {NUTRITION_DISCLAIMER}
-            </p>
+          <div className="p-4 rounded-xl bg-[var(--color-surface-strong)] border border-[var(--color-border)] text-xs sm:text-sm text-[var(--color-text-muted)] leading-relaxed">
+            <p>{NUTRITION_DISCLAIMER}</p>
           </div>
 
-          <label className="flex items-start gap-3.5 p-4 rounded-2xl bg-[var(--color-panel)] border border-rose-500/40 cursor-pointer hover:border-rose-500 transition-colors select-none shadow-sm">
+          <label
+            className={`flex items-start gap-3 p-3.5 rounded-xl bg-[var(--color-surface-strong)] border cursor-pointer transition-colors select-none ${
+              checkboxChecked
+                ? 'border-cyan-400/60'
+                : 'border-[var(--color-border)] hover:border-cyan-400/30'
+            }`}
+          >
             <input
               type="checkbox"
               checked={checkboxChecked}
               onChange={(e) => setCheckboxChecked(e.target.checked)}
-              className="w-5 h-5 rounded-lg border-2 border-rose-500 text-rose-600 focus:ring-rose-500 mt-0.5 shrink-0 cursor-pointer accent-rose-500"
+              className="w-4 h-4 rounded border border-[var(--color-border)] mt-0.5 shrink-0 cursor-pointer accent-cyan-400"
             />
-            <span className="text-xs font-bold text-[var(--color-text)] leading-snug">
+            <span className="text-xs font-semibold text-[var(--color-text)] leading-relaxed">
               Dichiaro di aver letto, compreso e accettato che i valori calcolati sono una stima orientativa/educativa e non costituiscono una prescrizione medica o nutrizionale personalizzata.
             </span>
           </label>
@@ -220,10 +223,14 @@ export const AthleteNutritionEstimator: React.FC<AthleteNutritionEstimatorProps>
             type="button"
             disabled={!checkboxChecked}
             onClick={() => setHasAcceptedDisclaimer(true)}
-            className="w-full py-4 px-6 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-sm uppercase tracking-wider transition-all disabled:opacity-40 disabled:pointer-events-none flex items-center justify-center gap-2 shadow-xl shadow-rose-600/30 cursor-pointer"
+            className={`w-full py-3 px-5 rounded-xl font-black text-xs sm:text-sm transition-all flex items-center justify-center gap-2 ${
+              checkboxChecked
+                ? 'bg-cyan-400 hover:bg-cyan-300 text-zinc-950 shadow-sm cursor-pointer active:scale-[0.99]'
+                : 'bg-[var(--color-surface-strong)] text-[var(--color-text-muted)] border border-[var(--color-border)] cursor-not-allowed'
+            }`}
           >
-            <span>Accetta e Continua al Calcolatore</span>
-            <ArrowRight className="w-4 h-4 stroke-[3]" />
+            <span>Accetta e continua al calcolatore</span>
+            <ArrowRight className="w-4 h-4 stroke-[2.5]" />
           </button>
         </div>
       </div>
@@ -663,26 +670,24 @@ export const AthleteNutritionEstimator: React.FC<AthleteNutritionEstimatorProps>
       </div>
 
       {/* DISCLAIMER & AVVERTENZA LEGALE */}
-      <div className="p-5 sm:p-7 rounded-3xl bg-rose-500/10 border border-rose-500/40 shadow-md space-y-4">
-        <div className="flex items-center gap-3.5 border-b border-rose-500/30 pb-3.5">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-500 shrink-0 shadow-sm">
-            <AlertTriangle className="w-6 h-6 animate-pulse text-rose-500" />
+      <div className="p-4 sm:p-5 rounded-2xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] space-y-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0">
+            <AlertTriangle className="w-4 h-4" />
           </div>
           <div>
-            <span className="text-[10px] font-black uppercase tracking-widest text-rose-500 block">
-              Presa Visione Obbligatoria
+            <span className="text-[10px] font-bold uppercase tracking-wider text-red-400 block">
+              Presa visione obbligatoria
             </span>
-            <h3 className="text-sm sm:text-base font-black text-[var(--color-text)] uppercase tracking-tight">
-              Avvertenza Legale & Consapevolezza
+            <h3 className="text-xs sm:text-sm font-black text-[var(--color-text)]">
+              Avvertenza legale & consapevolezza
             </h3>
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-[var(--color-panel)] border border-rose-500/30 text-xs text-[var(--color-text)] leading-relaxed font-medium">
-          <p>
-            {NUTRITION_DISCLAIMER}
-          </p>
-        </div>
+        <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
+          {NUTRITION_DISCLAIMER}
+        </p>
       </div>
 
     </div>

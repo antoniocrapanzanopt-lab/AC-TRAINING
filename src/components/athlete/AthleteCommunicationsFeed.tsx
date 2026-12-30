@@ -2,12 +2,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Sparkles,
-  Video,
   FileText,
-  AlertTriangle,
-  Bell,
-  Users,
-  User,
   CheckCircle2,
   Play,
   Download,
@@ -32,15 +27,6 @@ interface AthleteCommunicationsFeedProps {
   hideIfEmpty?: boolean;
   autoOpenUnread?: boolean;
 }
-
-const typeConfig: Record<BroadcastType, { label: string; icon: React.FC<{ className?: string }>; badgeCls: string }> = {
-  update: { label: 'Aggiornamento Coach', icon: Sparkles, badgeCls: 'bg-blue-500/10 text-blue-400 border-blue-500/30' },
-  content_video: { label: 'Video & Tutorial', icon: Video, badgeCls: 'bg-purple-500/10 text-purple-400 border-purple-500/30' },
-  important_alert: { label: 'Avviso Importante', icon: AlertTriangle, badgeCls: 'bg-rose-500/10 text-rose-400 border-rose-500/30' },
-  reminder: { label: 'Promemoria', icon: Bell, badgeCls: 'bg-amber-500/10 text-amber-400 border-amber-500/30' },
-  group_message: { label: 'Comunicazione di Gruppo', icon: Users, badgeCls: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' },
-  single_message: { label: 'Messaggio Personale', icon: User, badgeCls: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30' },
-};
 
 /**
  * Normalizza il nome del coach evitando che compaiano UUID o "Coach Coach"
@@ -361,19 +347,8 @@ export const AthleteCommunicationsFeed: React.FC<AthleteCommunicationsFeedProps>
 
   return (
     <div className="space-y-3.5 animate-in fade-in duration-200">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm sm:text-base font-black text-[var(--color-text)] flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-[var(--color-primary)] animate-pulse" /> Comunicazioni & Avvisi dal Coach
-        </h3>
-        <span className="text-[10px] font-bold text-[var(--color-primary)] bg-[var(--color-primary)]/10 px-2.5 py-0.5 rounded-full border border-[var(--color-primary)]/30">
-          {athleteBroadcasts.length} nuov{athleteBroadcasts.length === 1 ? 'o' : 'i'}
-        </span>
-      </div>
-
       <div className="space-y-3">
         {athleteBroadcasts.map((b) => {
-          const currentType = typeConfig[b.type] || typeConfig.update;
-          const TypeIcon = currentType.icon;
           const recipientStatus = b.recipients?.find(r => r.athleteId === athleteId);
           const isConfirmed = recipientStatus?.status === 'confirmed';
 
@@ -386,27 +361,28 @@ export const AthleteCommunicationsFeed: React.FC<AthleteCommunicationsFeedProps>
             <div
               key={b.id}
               onClick={() => setSelectedBroadcastModal(b)}
-              className="p-4 sm:p-5 rounded-2xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] hover:border-[var(--color-primary)]/50 shadow-xl space-y-3 relative overflow-hidden cursor-pointer group transition-all"
+              className="p-4 sm:p-5 rounded-2xl bg-[var(--color-panel)] border border-[var(--color-border)] hover:border-cyan-400/50 shadow-sm space-y-3 relative overflow-hidden cursor-pointer group transition-all"
             >
-              {/* Header card */}
-              <div className="flex items-center justify-between gap-2 flex-wrap border-b border-[var(--color-border)] pb-2.5">
-                <div className="flex items-center gap-2">
-                  <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${currentType.badgeCls}`}>
-                    <TypeIcon className="w-3 h-3" />
-                    {currentType.label}
+              {/* Header card pulito: solo nome coach e data */}
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--color-border)]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-7 h-7 rounded-full bg-cyan-400/15 border border-cyan-400/30 flex items-center justify-center text-[11px] font-black text-cyan-500 dark:text-cyan-400 shrink-0">
+                    AC
+                  </div>
+                  <span className="text-xs font-bold text-[var(--color-text)] truncate">
+                    {getCleanAuthorName(b.author)}
                   </span>
-                  <span className="text-xs font-bold text-[var(--color-text)]">{getCleanAuthorName(b.author)}</span>
                 </div>
 
-                <div className="flex items-center gap-1 text-[11px] text-[var(--color-text-muted)] font-medium">
+                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--color-text-muted)] font-medium shrink-0">
                   <Clock className="w-3 h-3" />
                   {new Date(b.sentAt || b.createdAt).toLocaleDateString('it-IT')}
-                </div>
+                </span>
               </div>
 
               {/* Titolo e Anteprima Testo */}
               <div className="space-y-1.5">
-                <h4 className="text-sm sm:text-base font-black text-[var(--color-text)] group-hover:text-[var(--color-primary)] transition-colors tracking-tight line-clamp-2">
+                <h4 className="text-sm sm:text-base font-black text-[var(--color-text)] group-hover:text-cyan-500 dark:group-hover:text-cyan-400 transition-colors tracking-tight line-clamp-2">
                   {b.title}
                 </h4>
                 {cleanSnippet && (
@@ -416,16 +392,16 @@ export const AthleteCommunicationsFeed: React.FC<AthleteCommunicationsFeedProps>
                 )}
               </div>
 
-              {/* Tasto Apri Finestra Completa */}
-              <div className="pt-2 flex items-center justify-between gap-2 border-t border-[var(--color-border)]">
-                <span className="inline-flex items-center gap-1.5 text-xs font-black text-[var(--color-primary)] group-hover:translate-x-1 transition-transform">
+              {/* Footer card */}
+              <div className="pt-2.5 flex items-center justify-between gap-2 border-t border-[var(--color-border)]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-600 dark:text-cyan-400 group-hover:translate-x-0.5 transition-transform">
                   <BookOpen className="w-3.5 h-3.5" />
-                  <span>Leggi annuncio completo</span>
+                  <span>Leggi annuncio</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </span>
 
                 {isConfirmed && (
-                  <span className="text-[10px] font-bold text-emerald-500 flex items-center gap-1 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
+                  <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/25">
                     <CheckCircle2 className="w-3 h-3" /> Visionato
                   </span>
                 )}

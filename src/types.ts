@@ -1,6 +1,7 @@
 export type NavigationTab =
   | 'dashboard'
   | 'atleti'
+  | 'business'
   | 'pacchetti'
   | 'abbonamenti'
   | 'pagamenti'

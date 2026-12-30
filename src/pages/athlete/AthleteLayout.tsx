@@ -1,24 +1,29 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useCoachPreview } from '../../context/CoachPreviewContext';
 import { useAthletes } from '../../context/AthletesContext';
-import { useMessages } from '../../context/MessagesContext';
 import {
   LogOut,
   Dumbbell,
   User,
   TrendingUp,
-  MessagesSquare,
-  Settings,
+  Megaphone,
+  Sun,
+  Moon,
+  Eye,
+  ArrowLeft,
 } from 'lucide-react';
 import { AthleteDashboard } from './AthleteDashboard';
 import { WorkoutPlayer } from './WorkoutPlayer';
-import { AthleteChat } from './AthleteChat';
 import { AthleteProgressView } from './AthleteProgressView';
 import { AthleteProfileView } from './AthleteProfileView';
-import { AthleteSettingsView } from './AthleteSettingsView';
+import { AthleteCommunicationsFeed } from '../../components/athlete/AthleteCommunicationsFeed';
+import { ToastContainer } from '../../components/common/ToastContainer';
 import { WorkoutTemplate, WorkoutExercise } from '../../types/workout';
 import { getActiveWorkoutDraft } from '../../lib/offline/offlineWorkoutStorage';
 import { useMetrics } from '../../context/MetricsContext';
+import { useTheme } from '../../context/ThemeContext';
+import { useToast } from '../../context/ToastContext';
 import { useScreenWakeLock } from '../../hooks/useScreenWakeLock';
 
 export const AthleteLayout: React.FC = () => {
@@ -26,11 +31,35 @@ export const AthleteLayout: React.FC = () => {
   useScreenWakeLock(true);
 
   const { user, logout } = useAuth();
+  const {
+    canUseCoachPreview,
+    isCoachPreview,
+    previewAthleteId,
+    setPreviewAthleteId,
+    exitPreview,
+  } = useCoachPreview();
   const { athletes } = useAthletes();
-  const { messages } = useMessages();
   const { metrics, getAthleteScheduleState } = useMetrics();
+  const { effectiveTheme, accentColor, savePreferences } = useTheme();
+  const { showSuccess } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'home' | 'progress' | 'messages' | 'profile' | 'settings'>('home');
+  const handleToggleTheme = () => {
+    const nextMode: 'dark' | 'light' = effectiveTheme === 'dark' ? 'light' : 'dark';
+    savePreferences({
+      mode: nextMode,
+      accentColor: accentColor || '#eab308',
+    });
+    showSuccess(
+      nextMode === 'dark' ? 'Tema Scuro attivato' : 'Tema Chiaro attivato'
+    );
+  };
+
+  // DOPPIA GUARDIA DI SICUREZZA: l'anteprima Coach è attiva SOLO se il ruolo NON è 'athlete'
+  const isReadOnlyPreview = Boolean(
+    canUseCoachPreview && isCoachPreview && previewAthleteId && user && user.role !== 'athlete'
+  );
+
+  const [activeTab, setActiveTab] = useState<'home' | 'progress' | 'messages' | 'profile'>('home');
   const [activeWorkout, setActiveWorkout] = useState<{
     workout: WorkoutTemplate;
     exercises: WorkoutExercise[];
@@ -39,22 +68,34 @@ export const AthleteLayout: React.FC = () => {
     targetDayName?: string;
   } | null>(null);
 
+  // Se il Coach cambia atleta in anteprima, chiude eventuale WorkoutPlayer aperto
+  useEffect(() => {
+    if (isReadOnlyPreview) {
+      setActiveWorkout(null);
+    }
+  }, [isReadOnlyPreview, previewAthleteId]);
+
+  const sortedPreviewAthletes = useMemo(() => {
+    if (!isReadOnlyPreview) return [];
+    return [...athletes].sort((a, b) =>
+      (a.fullName || a.email || '').localeCompare(b.fullName || b.email || '', 'it')
+    );
+  }, [isReadOnlyPreview, athletes]);
+
   // Risoluzione atleta e ID
   const currentAthlete = useMemo(() => {
     if (!user) return null;
+    if (isReadOnlyPreview && previewAthleteId) {
+      return athletes.find((a) => a.id === previewAthleteId) || null;
+    }
     return athletes.find(
       (a) => a.id === user.athleteId || (a.email && user.email && a.email.trim().toLowerCase() === user.email.trim().toLowerCase())
     );
-  }, [athletes, user]);
+  }, [athletes, user, isReadOnlyPreview, previewAthleteId]);
 
-  const athleteId = currentAthlete?.id || user?.athleteId || user?.id || 'ath-local';
-
-  // 1. Badge Messaggi Non Letti
-  const unreadMessagesCount = useMemo(() => {
-    if (!user) return 0;
-    const myIds = [user.id, user.athleteId, currentAthlete?.id].filter(Boolean) as string[];
-    return messages.filter((m) => myIds.includes(m.receiver_id) && !m.is_read).length;
-  }, [messages, user, currentAthlete]);
+  const athleteId = isReadOnlyPreview
+    ? currentAthlete?.id || previewAthleteId || 'ath-local'
+    : currentAthlete?.id || user?.athleteId || user?.id || 'ath-local';
 
   // 2. Alert Bozza Allenamento Attiva in Sospeso
   const hasActiveDraft = useMemo(() => {
@@ -83,19 +124,23 @@ export const AthleteLayout: React.FC = () => {
 
   if (activeWorkout) {
     return (
-      <WorkoutPlayer
-        workout={activeWorkout.workout}
-        exercises={activeWorkout.exercises}
-        targetAthleteId={activeWorkout.targetAthleteId}
-        targetWeekNumber={activeWorkout.targetWeekNumber}
-        targetDayName={activeWorkout.targetDayName}
-        onClose={() => setActiveWorkout(null)}
-      />
+      <>
+        <WorkoutPlayer
+          workout={activeWorkout.workout}
+          exercises={activeWorkout.exercises}
+          targetAthleteId={isReadOnlyPreview ? athleteId : activeWorkout.targetAthleteId}
+          targetWeekNumber={activeWorkout.targetWeekNumber}
+          targetDayName={activeWorkout.targetDayName}
+          isReadOnlyPreview={isReadOnlyPreview}
+          onClose={() => setActiveWorkout(null)}
+        />
+        <ToastContainer />
+      </>
     );
   }
 
   const navItems: {
-    id: 'home' | 'progress' | 'messages' | 'profile' | 'settings';
+    id: 'home' | 'progress' | 'messages' | 'profile';
     label: string;
     icon: React.FC<{ className?: string }>;
     badgeCount?: number;
@@ -115,9 +160,8 @@ export const AthleteLayout: React.FC = () => {
     },
     {
       id: 'messages',
-      label: 'Community',
-      icon: MessagesSquare,
-      badgeCount: unreadMessagesCount,
+      label: 'Avvisi',
+      icon: Megaphone,
     },
     {
       id: 'profile',
@@ -125,45 +169,93 @@ export const AthleteLayout: React.FC = () => {
       icon: User,
       hasAlertDot: hasProfileAlert,
     },
-    {
-      id: 'settings',
-      label: 'Impostazioni',
-      icon: Settings,
-    },
   ];
 
   return (
-    <div className="min-h-[100dvh] bg-[var(--color-bg)] text-[var(--color-text)] flex flex-col font-sans relative overflow-x-hidden select-none touch-manipulation transition-colors duration-200">
-      {/* ─── GLOW AMBIENTALE DI SFONDO COORDINATO ─── */}
-      <div className="absolute top-0 right-1/4 w-[500px] h-[250px] bg-[var(--color-primary)]/10 rounded-full blur-[100px] pointer-events-none" />
+    <div className="min-h-[100dvh] bg-[var(--color-surface)] text-[var(--color-text)] flex flex-col font-sans relative overflow-x-hidden select-none touch-manipulation transition-colors duration-200">
+      {/* ─── GLOW AMBIENTALE DI SFONDO COORDINATO (SOLO DARK MODE) ─── */}
+      <div className="hidden dark:block absolute top-0 right-1/4 w-[500px] h-[250px] bg-cyan-500/[0.06] rounded-full blur-[110px] pointer-events-none" />
+
+      {/* ─── BARRA ANTEPRIMA CLIENTE (VISIBILE ESCLUSIVAMENTE AL COACH, MAI AGLI ATLETI) ─── */}
+      {isReadOnlyPreview && (
+        <div className="sticky top-0 z-50 bg-zinc-950 border-b border-amber-500/50 px-3 sm:px-5 py-2 shadow-xl shadow-black/50">
+          <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-400 text-zinc-950 text-[10px] font-black uppercase tracking-wider shrink-0">
+                <Eye className="w-3.5 h-3.5" />
+                Anteprima Cliente • Sola Lettura
+              </span>
+              <select
+                value={athleteId}
+                onChange={(e) => setPreviewAthleteId(e.target.value)}
+                aria-label="Seleziona atleta in anteprima"
+                className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-100 focus:outline-none focus:border-amber-400 cursor-pointer max-w-[180px] sm:max-w-[240px]"
+              >
+                {sortedPreviewAthletes.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.fullName || a.email || 'Atleta'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={exitPreview}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 text-xs font-black transition cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Torna al Gestionale Coach</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ─── TOP APP BAR ATLETA CON SUPPORTO SAFE AREA NOTCH / DYNAMIC ISLAND iOS ─── */}
-      <header className="sticky top-0 z-30 bg-[var(--color-surface)]/85 backdrop-blur-xl border-b border-[var(--color-border)] px-4 sm:px-6 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between shadow-md transition-colors duration-200">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-full bg-slate-950 border-2 border-amber-400 dark:border-[var(--color-primary)] shadow-md shadow-amber-500/10 shrink-0 flex items-center justify-center relative overflow-hidden">
-            <img src="/ac-logo-transparent.png" alt="AC" className="w-full h-full object-contain scale-115 drop-shadow-[0_0_8px_rgba(255,255,255,0.4)]" />
+      <header className={`sticky ${isReadOnlyPreview ? 'top-[49px] sm:top-[45px]' : 'top-0'} z-30 bg-[var(--color-surface)] px-4 sm:px-6 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between transition-colors duration-200`}>
+        <div className="flex items-center gap-3">
+          <div className="force-dark w-11 h-11 rounded-full bg-zinc-950 border-2 border-amber-400 shadow-md shadow-amber-500/10 shrink-0 flex items-center justify-center relative overflow-hidden">
+            <img src="/ac-logo-transparent.png" alt="AC" className="w-full h-full object-contain scale-105" />
           </div>
-          <div>
-            <div className="flex items-center gap-1.5">
-              <h1 className="font-black text-lg tracking-tight text-[var(--color-text)]">AC</h1>
-              <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-amber-500/20 text-amber-800 dark:text-[var(--color-primary)] border border-amber-500/30">
-                App
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-700 dark:text-slate-300 font-semibold flex items-center gap-1.5 mt-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              {currentAthlete?.fullName || user?.name || user?.email || 'Portale Atleta'}
+          <div className="min-w-0">
+            <h1 className="font-black text-base sm:text-lg tracking-tight text-[var(--color-text)] leading-tight truncate">
+              AC Coaching
+            </h1>
+            <p className="text-[11px] text-[var(--color-text-muted)] font-semibold flex items-center gap-1.5 mt-0.5 truncate">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+              <span className="truncate">{currentAthlete?.fullName || user?.name || user?.email || 'Portale Atleta'}</span>
             </p>
           </div>
         </div>
 
-        {/* Pulsante Logout */}
-        <div className="flex items-center gap-2">
+        {/* Toggle rapido tema Chiaro/Scuro + Logout */}
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={logout}
-            className="p-2 text-slate-600 dark:text-slate-400 hover:text-rose-500 hover:bg-[var(--color-surface-strong)] rounded-xl transition-all cursor-pointer border border-transparent hover:border-[var(--color-border)]"
-            title="Esci dal portale"
+            onClick={handleToggleTheme}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[var(--color-surface-strong)] hover:border-amber-400/60 text-[var(--color-text)] border border-[var(--color-border)] rounded-xl text-xs font-bold transition-all cursor-pointer shadow-sm"
+            title={effectiveTheme === 'dark' ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
+            aria-label={effectiveTheme === 'dark' ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
+          >
+            {effectiveTheme === 'dark' ? (
+              <>
+                <Sun className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>Chiaro</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>Scuro</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={isReadOnlyPreview ? exitPreview : logout}
+            className="p-2 bg-[var(--color-surface-strong)] text-[var(--color-text-muted)] hover:text-rose-500 hover:border-rose-500/40 rounded-xl transition-all cursor-pointer border border-[var(--color-border)]"
+            title={isReadOnlyPreview ? 'Esci dall’anteprima cliente' : 'Esci dal portale'}
+            aria-label={isReadOnlyPreview ? 'Esci dall’anteprima cliente' : 'Esci dal portale'}
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -171,29 +263,61 @@ export const AthleteLayout: React.FC = () => {
       </header>
 
       {/* ─── CONTENUTO PRINCIPALE TAB ─── */}
-      <main className="flex-1 max-w-2xl w-full mx-auto p-4 sm:p-6 pb-[calc(7rem+env(safe-area-inset-bottom,0px))]">
+      <main className="flex-1 max-w-2xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-6 pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))]">
         {activeTab === 'home' && (
           <AthleteDashboard
+            previewAthleteId={isReadOnlyPreview ? athleteId : undefined}
+            isReadOnlyPreview={isReadOnlyPreview}
             onStartWorkout={(workout, exercises, targetAthleteId, targetWeekNumber, targetDayName) => {
-              setActiveWorkout({ workout, exercises, targetAthleteId, targetWeekNumber, targetDayName });
+              setActiveWorkout({
+                workout,
+                exercises,
+                targetAthleteId: isReadOnlyPreview ? athleteId : targetAthleteId,
+                targetWeekNumber,
+                targetDayName,
+              });
             }}
           />
         )}
 
         {activeTab === 'progress' && (
-          <AthleteProgressView targetAthleteId={currentAthlete?.id || user?.athleteId} />
+          <AthleteProgressView
+            targetAthleteId={isReadOnlyPreview ? athleteId : currentAthlete?.id || user?.athleteId}
+            isReadOnlyPreview={isReadOnlyPreview}
+          />
         )}
 
-        {activeTab === 'messages' && <AthleteChat />}
+        {activeTab === 'messages' && (
+          <div className="space-y-4 animate-in fade-in duration-300">
+            <div className="flex items-center gap-3 pb-2 border-b border-[var(--color-panel-border)]">
+              <div className="w-10 h-10 rounded-2xl bg-[var(--color-primary)]/15 border border-[var(--color-primary)]/30 flex items-center justify-center text-[var(--color-primary)] shrink-0">
+                <Megaphone className="w-5 h-5" />
+              </div>
+              <div>
+                <h1 className="text-lg sm:text-xl font-black text-[var(--color-text)] tracking-tight">
+                  Comunicazioni & Avvisi
+                </h1>
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  Aggiornamenti ufficiali, video e promemoria dal tuo Coach
+                </p>
+              </div>
+            </div>
+            <AthleteCommunicationsFeed athleteId={athleteId} />
+          </div>
+        )}
 
-        {activeTab === 'profile' && <AthleteProfileView />}
-
-        {activeTab === 'settings' && <AthleteSettingsView />}
+        {activeTab === 'profile' && (
+          <AthleteProfileView
+            previewAthleteId={isReadOnlyPreview ? athleteId : undefined}
+            isReadOnlyPreview={isReadOnlyPreview}
+          />
+        )}
       </main>
+      <ToastContainer />
 
       {/* ─── FLOATING DYNAMIC ISLAND NAVBAR CON BADGE DI NOTIFICA IN-APP & SAFE AREA ─── */}
       <div className="fixed bottom-[max(0.75rem,calc(env(safe-area-inset-bottom,0px)+0.5rem))] inset-x-0 z-40 px-3 sm:px-4 flex items-center justify-center pointer-events-none">
-        <nav className="w-full max-w-lg bg-slate-950/95 backdrop-blur-2xl border border-slate-800/90 p-1.5 rounded-[24px] grid grid-cols-5 gap-1 shadow-[0_16px_40px_rgba(0,0,0,0.65)] pointer-events-auto transition-colors duration-200">
+        <nav className="w-full max-w-md bg-slate-950/95 backdrop-blur-2xl border border-slate-800/90 p-1.5 rounded-[24px] grid grid-cols-4 gap-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.65)] pointer-events-auto transition-colors duration-200">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

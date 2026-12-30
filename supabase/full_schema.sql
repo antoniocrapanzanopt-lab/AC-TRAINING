@@ -2159,193 +2159,6 @@ FOR ALL TO authenticated
 USING ( (auth.jwt()->>'aal') = 'aal2' )
 WITH CHECK ( (auth.jwt()->>'aal') = 'aal2' );
 
--- =====================================================================================
--- 1.16 INBOX AI & INSTAGRAM CONTENTS PIPELINE
--- =====================================================================================
-
-DO $$ BEGIN
-    CREATE TYPE public.inbox_category_enum AS ENUM (
-        'content_idea',
-        'client_observation',
-        'business_task',
-        'personal_reflection',
-        'system_improvement'
-    );
-EXCEPTION WHEN duplicate_object THEN null; END $$;
-
-DO $$ BEGIN
-    CREATE TYPE public.inbox_priority_enum AS ENUM (
-        'low',
-        'medium',
-        'high',
-        'urgent'
-    );
-EXCEPTION WHEN duplicate_object THEN null; END $$;
-
-DO $$ BEGIN
-    CREATE TYPE public.inbox_status_enum AS ENUM (
-        'raw',
-        'processing',
-        'processed',
-        'converted_task',
-        'converted_content',
-        'linked_athlete',
-        'archived'
-    );
-EXCEPTION WHEN duplicate_object THEN null; END $$;
-
-DO $$ BEGIN
-    CREATE TYPE public.content_type_enum AS ENUM (
-        'reel',
-        'story',
-        'carousel',
-        'post'
-    );
-EXCEPTION WHEN duplicate_object THEN null; END $$;
-
-DO $$ BEGIN
-    CREATE TYPE public.content_pillar_enum AS ENUM (
-        'technique_execution',
-        'common_mistakes',
-        'mindset_discipline',
-        'nutrition_science',
-        'client_transformation',
-        'coaching_faq',
-        'authority_lifestyle',
-        'promotion_launch'
-    );
-EXCEPTION WHEN duplicate_object THEN null; END $$;
-
-DO $$ BEGIN
-    CREATE TYPE public.content_status_enum AS ENUM (
-        'idea',
-        'script_draft',
-        'ready_to_record',
-        'recorded',
-        'editing',
-        'ready_to_publish',
-        'published',
-        'repurpose'
-    );
-EXCEPTION WHEN duplicate_object THEN null; END $$;
-
-CREATE TABLE IF NOT EXISTS public.inbox_entries (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    coach_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    raw_content TEXT NOT NULL,
-    audio_url TEXT,
-    ai_title TEXT,
-    ai_summary TEXT,
-    ai_category public.inbox_category_enum,
-    ai_priority public.inbox_priority_enum DEFAULT 'medium',
-    ai_suggested_tasks JSONB DEFAULT '[]'::jsonb,
-    ai_content_opportunity JSONB,
-    ai_next_step TEXT,
-    related_athlete_id UUID REFERENCES public.athletes(id) ON DELETE SET NULL,
-    status public.inbox_status_enum NOT NULL DEFAULT 'raw',
-    converted_content_id UUID,
-    converted_task_id UUID,
-    processed_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.instagram_contents (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    coach_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    origin_inbox_id UUID REFERENCES public.inbox_entries(id) ON DELETE SET NULL,
-    title TEXT NOT NULL,
-    type public.content_type_enum NOT NULL DEFAULT 'reel',
-    pillar public.content_pillar_enum NOT NULL DEFAULT 'technique_execution',
-    status public.content_status_enum NOT NULL DEFAULT 'idea',
-    hook TEXT,
-    script_body TEXT,
-    caption TEXT,
-    call_to_action TEXT,
-    scheduled_for TIMESTAMPTZ,
-    published_at TIMESTAMPTZ,
-    internal_notes TEXT,
-    carousel_data JSONB DEFAULT NULL,
-    cover_data JSONB DEFAULT NULL,
-    story_data JSONB DEFAULT NULL,
-    performance_metrics JSONB DEFAULT '{"views": 0, "likes": 0, "saves": 0, "shares": 0, "leads": 0}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS public.coach_tasks (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    coach_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    origin_inbox_id UUID REFERENCES public.inbox_entries(id) ON DELETE SET NULL,
-    related_athlete_id UUID REFERENCES public.athletes(id) ON DELETE SET NULL,
-    title TEXT NOT NULL,
-    description TEXT,
-    priority public.inbox_priority_enum NOT NULL DEFAULT 'medium',
-    due_date DATE,
-    is_completed BOOLEAN NOT NULL DEFAULT false,
-    completed_at TIMESTAMPTZ,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-DO $$ BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_inbox_converted_content') THEN
-        ALTER TABLE public.inbox_entries 
-            ADD CONSTRAINT fk_inbox_converted_content 
-            FOREIGN KEY (converted_content_id) REFERENCES public.instagram_contents(id) ON DELETE SET NULL;
-    END IF;
-END $$;
-
-DO $$ BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_inbox_converted_task') THEN
-        ALTER TABLE public.inbox_entries 
-            ADD CONSTRAINT fk_inbox_converted_task 
-            FOREIGN KEY (converted_task_id) REFERENCES public.coach_tasks(id) ON DELETE SET NULL;
-    END IF;
-END $$;
-
-CREATE INDEX IF NOT EXISTS idx_inbox_coach_status ON public.inbox_entries(coach_id, status);
-CREATE INDEX IF NOT EXISTS idx_inbox_created ON public.inbox_entries(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_contents_coach_status ON public.instagram_contents(coach_id, status);
-CREATE INDEX IF NOT EXISTS idx_contents_scheduled ON public.instagram_contents(scheduled_for);
-CREATE INDEX IF NOT EXISTS idx_coach_tasks_completed ON public.coach_tasks(coach_id, is_completed, due_date);
-
-ALTER TABLE public.inbox_entries ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.instagram_contents ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.coach_tasks ENABLE ROW LEVEL SECURITY;
-
-DO $$ BEGIN
-    DROP POLICY IF EXISTS "Coach manages own inbox entries" ON public.inbox_entries;
-    CREATE POLICY "Coach manages own inbox entries"
-        ON public.inbox_entries FOR ALL TO authenticated
-        USING (coach_id = auth.uid()) WITH CHECK (coach_id = auth.uid());
-EXCEPTION WHEN duplicate_object THEN null; END $$;
-
-DO $$ BEGIN
-    DROP POLICY IF EXISTS "Coach manages own instagram contents" ON public.instagram_contents;
-    CREATE POLICY "Coach manages own instagram contents"
-        ON public.instagram_contents FOR ALL TO authenticated
-        USING (coach_id = auth.uid()) WITH CHECK (coach_id = auth.uid());
-EXCEPTION WHEN duplicate_object THEN null; END $$;
-
-DO $$ BEGIN
-    DROP POLICY IF EXISTS "Coach manages own tasks" ON public.coach_tasks;
-    CREATE POLICY "Coach manages own tasks"
-        ON public.coach_tasks FOR ALL TO authenticated
-        USING (coach_id = auth.uid()) WITH CHECK (coach_id = auth.uid());
-EXCEPTION WHEN duplicate_object THEN null; END $$;
-
--- ====================================================================
--- Garanzia colonne grafiche JSONB su tabelle pre-esistenti
--- ====================================================================
-ALTER TABLE public.instagram_contents ADD COLUMN IF NOT EXISTS carousel_data JSONB DEFAULT NULL;
-ALTER TABLE public.instagram_contents ADD COLUMN IF NOT EXISTS cover_data JSONB DEFAULT NULL;
-ALTER TABLE public.instagram_contents ADD COLUMN IF NOT EXISTS story_data JSONB DEFAULT NULL;
-
-COMMENT ON COLUMN public.instagram_contents.carousel_data IS 'Struttura completa delle slide e impostazioni del carosello Instagram 4:5';
-COMMENT ON COLUMN public.instagram_contents.cover_data IS 'Struttura e impostazioni grafiche della copertina Reel 9:16 o Post 4:5';
-COMMENT ON COLUMN public.instagram_contents.story_data IS 'Sequenza e impostazioni grafiche delle stories Instagram 9:16';
-
 -- ====================================================================
 -- Indici di performance per query dashboard atleta e calcolo aderenza
 -- ====================================================================
@@ -2360,127 +2173,6 @@ CREATE INDEX IF NOT EXISTS idx_workout_sessions_workout_id ON public.workout_ses
 CREATE INDEX IF NOT EXISTS idx_assigned_workouts_athlete_active ON public.athlete_assigned_workouts(athlete_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_assigned_workouts_workout_id ON public.athlete_assigned_workouts(workout_id);
 CREATE INDEX IF NOT EXISTS idx_workout_exercises_workout_id ON public.workout_exercises(workout_id);
-
--- ====================================================================
--- Sistema Produttività & Self Leadership (4 Serbatoi, Top 3, Pomodoro, Check Serale, Audit Reel & Focus del Mese)
--- ====================================================================
-ALTER TABLE public.coach_tasks
-    ADD COLUMN IF NOT EXISTS quadrant SMALLINT NOT NULL DEFAULT 2,
-    ADD COLUMN IF NOT EXISTS top3_date DATE DEFAULT NULL,
-    ADD COLUMN IF NOT EXISTS top3_slot SMALLINT DEFAULT NULL,
-    ADD COLUMN IF NOT EXISTS pomodoros_completed INTEGER NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS linked_content_id UUID REFERENCES public.instagram_contents(id) ON DELETE SET NULL;
-
-DO $$ BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'coach_tasks_quadrant_check') THEN
-        ALTER TABLE public.coach_tasks
-            ADD CONSTRAINT coach_tasks_quadrant_check CHECK (quadrant IN (1, 2, 3, 4));
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'coach_tasks_top3_slot_check') THEN
-        ALTER TABLE public.coach_tasks
-            ADD CONSTRAINT coach_tasks_top3_slot_check CHECK (top3_slot IS NULL OR top3_slot IN (1, 2, 3));
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'coach_tasks_pomodoros_check') THEN
-        ALTER TABLE public.coach_tasks
-            ADD CONSTRAINT coach_tasks_pomodoros_check CHECK (pomodoros_completed >= 0);
-    END IF;
-END $$;
-
-CREATE INDEX IF NOT EXISTS idx_coach_tasks_quadrant_top3
-    ON public.coach_tasks(coach_id, quadrant, top3_date, is_completed);
-
-CREATE TABLE IF NOT EXISTS public.coach_daily_reviews (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    coach_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    review_date DATE NOT NULL,
-    completed_top3_count SMALLINT NOT NULL DEFAULT 0 CHECK (completed_top3_count BETWEEN 0 AND 3),
-    planned_top3_count SMALLINT NOT NULL DEFAULT 3 CHECK (planned_top3_count BETWEEN 0 AND 3),
-    pomodoros_total INTEGER NOT NULL DEFAULT 0 CHECK (pomodoros_total >= 0),
-    day_rating SMALLINT CHECK (day_rating IS NULL OR day_rating BETWEEN 1 AND 5),
-    what_worked TEXT,
-    what_to_improve TEXT,
-    tomorrow_planned BOOLEAN NOT NULL DEFAULT false,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT coach_daily_reviews_coach_date_unique UNIQUE (coach_id, review_date)
-);
-
-CREATE INDEX IF NOT EXISTS idx_coach_daily_reviews_date
-    ON public.coach_daily_reviews(coach_id, review_date DESC);
-
-CREATE TABLE IF NOT EXISTS public.coach_reel_audits (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    coach_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    content_id UUID REFERENCES public.instagram_contents(id) ON DELETE SET NULL,
-    reel_title TEXT NOT NULL,
-    video_scores JSONB NOT NULL DEFAULT '{}'::jsonb,
-    audio_scores JSONB NOT NULL DEFAULT '{}'::jsonb,
-    text_scores JSONB NOT NULL DEFAULT '{}'::jsonb,
-    selected_focus_key TEXT,
-    selected_focus_note TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_coach_reel_audits_created
-    ON public.coach_reel_audits(coach_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS public.coach_monthly_focus (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    coach_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    month_key TEXT NOT NULL CHECK (month_key ~ '^\d{4}-\d{2}$'),
-    category TEXT NOT NULL CHECK (category IN ('video', 'audio', 'text')),
-    element_key TEXT NOT NULL,
-    element_label TEXT NOT NULL,
-    action_rule TEXT,
-    source_audit_id UUID REFERENCES public.coach_reel_audits(id) ON DELETE SET NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT coach_monthly_focus_coach_month_unique UNIQUE (coach_id, month_key)
-);
-
-CREATE INDEX IF NOT EXISTS idx_coach_monthly_focus_month
-    ON public.coach_monthly_focus(coach_id, month_key DESC);
-
-ALTER TABLE public.coach_daily_reviews ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.coach_reel_audits ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.coach_monthly_focus ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "Coach manages own tasks" ON public.coach_tasks;
-DROP POLICY IF EXISTS "coach_tasks_select_coach_aal2" ON public.coach_tasks;
-DROP POLICY IF EXISTS "coach_tasks_insert_coach_aal2" ON public.coach_tasks;
-DROP POLICY IF EXISTS "coach_tasks_update_coach_aal2" ON public.coach_tasks;
-DROP POLICY IF EXISTS "coach_tasks_delete_coach_aal2" ON public.coach_tasks;
-CREATE POLICY "coach_tasks_select_coach_aal2" ON public.coach_tasks FOR SELECT TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_tasks_insert_coach_aal2" ON public.coach_tasks FOR INSERT TO authenticated WITH CHECK (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_tasks_update_coach_aal2" ON public.coach_tasks FOR UPDATE TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2()) WITH CHECK (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_tasks_delete_coach_aal2" ON public.coach_tasks FOR DELETE TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2());
-
-DROP POLICY IF EXISTS "coach_daily_reviews_select_coach_aal2" ON public.coach_daily_reviews;
-DROP POLICY IF EXISTS "coach_daily_reviews_insert_coach_aal2" ON public.coach_daily_reviews;
-DROP POLICY IF EXISTS "coach_daily_reviews_update_coach_aal2" ON public.coach_daily_reviews;
-DROP POLICY IF EXISTS "coach_daily_reviews_delete_coach_aal2" ON public.coach_daily_reviews;
-CREATE POLICY "coach_daily_reviews_select_coach_aal2" ON public.coach_daily_reviews FOR SELECT TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_daily_reviews_insert_coach_aal2" ON public.coach_daily_reviews FOR INSERT TO authenticated WITH CHECK (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_daily_reviews_update_coach_aal2" ON public.coach_daily_reviews FOR UPDATE TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2()) WITH CHECK (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_daily_reviews_delete_coach_aal2" ON public.coach_daily_reviews FOR DELETE TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2());
-
-DROP POLICY IF EXISTS "coach_reel_audits_select_coach_aal2" ON public.coach_reel_audits;
-DROP POLICY IF EXISTS "coach_reel_audits_insert_coach_aal2" ON public.coach_reel_audits;
-DROP POLICY IF EXISTS "coach_reel_audits_update_coach_aal2" ON public.coach_reel_audits;
-DROP POLICY IF EXISTS "coach_reel_audits_delete_coach_aal2" ON public.coach_reel_audits;
-CREATE POLICY "coach_reel_audits_select_coach_aal2" ON public.coach_reel_audits FOR SELECT TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_reel_audits_insert_coach_aal2" ON public.coach_reel_audits FOR INSERT TO authenticated WITH CHECK (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_reel_audits_update_coach_aal2" ON public.coach_reel_audits FOR UPDATE TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2()) WITH CHECK (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_reel_audits_delete_coach_aal2" ON public.coach_reel_audits FOR DELETE TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2());
-
-DROP POLICY IF EXISTS "coach_monthly_focus_select_coach_aal2" ON public.coach_monthly_focus;
-DROP POLICY IF EXISTS "coach_monthly_focus_insert_coach_aal2" ON public.coach_monthly_focus;
-DROP POLICY IF EXISTS "coach_monthly_focus_update_coach_aal2" ON public.coach_monthly_focus;
-DROP POLICY IF EXISTS "coach_monthly_focus_delete_coach_aal2" ON public.coach_monthly_focus;
-CREATE POLICY "coach_monthly_focus_select_coach_aal2" ON public.coach_monthly_focus FOR SELECT TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_monthly_focus_insert_coach_aal2" ON public.coach_monthly_focus FOR INSERT TO authenticated WITH CHECK (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_monthly_focus_update_coach_aal2" ON public.coach_monthly_focus FOR UPDATE TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2()) WITH CHECK (coach_id = auth.uid() AND public.is_coach_aal2());
-CREATE POLICY "coach_monthly_focus_delete_coach_aal2" ON public.coach_monthly_focus FOR DELETE TO authenticated USING (coach_id = auth.uid() AND public.is_coach_aal2());
 
 -- ====================================================================
 -- Analytics Foundation (Fase 0): Telemetria strutturata & Volume Landmarks
@@ -2549,6 +2241,281 @@ CREATE POLICY "athlete_volume_landmarks_insert_coach_aal2" ON public.athlete_vol
 CREATE POLICY "athlete_volume_landmarks_update_coach_aal2" ON public.athlete_volume_landmarks FOR UPDATE TO authenticated USING (public.is_coach_aal2() AND coach_id = auth.uid()) WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
 CREATE POLICY "athlete_volume_landmarks_delete_coach_aal2" ON public.athlete_volume_landmarks FOR DELETE TO authenticated USING (public.is_coach_aal2() AND coach_id = auth.uid());
 CREATE POLICY "athlete_volume_landmarks_select_own_athlete" ON public.athlete_volume_landmarks FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.athletes a WHERE a.id = athlete_volume_landmarks.athlete_id AND a.auth_user_id = auth.uid()));
+
+-- ====================================================================
+-- Performance RPC: Avanzamento Allenamenti Squadra (Coach AAL2)
+-- ====================================================================
+CREATE INDEX IF NOT EXISTS idx_workout_exercises_workout_week_order
+    ON public.workout_exercises(workout_id, week_number, order_index);
+
+CREATE INDEX IF NOT EXISTS idx_workout_sessions_athlete_workout_end
+    ON public.workout_sessions(athlete_id, workout_id, end_time DESC)
+    WHERE end_time IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION public.get_coach_athletes_workout_progress(
+    p_workout_ids UUID[],
+    p_athlete_ids UUID[]
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+STABLE
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_days_by_workout JSONB;
+    v_sessions JSONB;
+BEGIN
+    IF NOT public.is_coach_aal2() THEN
+        RAISE EXCEPTION 'Accesso negato: richiesto ruolo coach con MFA AAL2'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF p_workout_ids IS NULL OR array_length(p_workout_ids, 1) IS NULL
+       OR p_athlete_ids IS NULL OR array_length(p_athlete_ids, 1) IS NULL THEN
+        RETURN jsonb_build_object(
+            'days_by_workout', '{}'::jsonb,
+            'sessions', '[]'::jsonb
+        );
+    END IF;
+
+    WITH ordered_days AS (
+        SELECT
+            we.workout_id,
+            BTRIM(we.day_name) AS clean_day,
+            MIN(COALESCE(we.week_number, 1)) AS first_week,
+            MIN(COALESCE(we.order_index, 0)) AS first_order
+        FROM public.workout_exercises we
+        WHERE we.workout_id = ANY(p_workout_ids)
+          AND we.day_name IS NOT NULL
+          AND BTRIM(we.day_name) <> ''
+        GROUP BY we.workout_id, BTRIM(we.day_name)
+    ),
+    grouped_days AS (
+        SELECT
+            od.workout_id::text AS wid,
+            jsonb_agg(od.clean_day ORDER BY od.first_week ASC, od.first_order ASC, od.clean_day ASC) AS days_arr
+        FROM ordered_days od
+        GROUP BY od.workout_id
+    )
+    SELECT COALESCE(jsonb_object_agg(gd.wid, gd.days_arr), '{}'::jsonb)
+    INTO v_days_by_workout
+    FROM grouped_days gd;
+
+    SELECT COALESCE(
+        jsonb_agg(
+            jsonb_build_object(
+                'id', ws.id,
+                'athlete_id', ws.athlete_id,
+                'workout_id', ws.workout_id,
+                'week_number', ws.week_number,
+                'day_name', ws.day_name,
+                'status', ws.status,
+                'start_time', ws.start_time,
+                'end_time', ws.end_time
+            )
+            ORDER BY ws.end_time DESC
+        ),
+        '[]'::jsonb
+    )
+    INTO v_sessions
+    FROM public.workout_sessions ws
+    WHERE ws.athlete_id = ANY(p_athlete_ids)
+      AND ws.workout_id = ANY(p_workout_ids)
+      AND ws.end_time IS NOT NULL;
+
+    RETURN jsonb_build_object(
+        'days_by_workout', v_days_by_workout,
+        'sessions', v_sessions
+    );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.get_coach_athletes_workout_progress(UUID[], UUID[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_coach_athletes_workout_progress(UUID[], UUID[]) FROM anon;
+GRANT EXECUTE ON FUNCTION public.get_coach_athletes_workout_progress(UUID[], UUID[]) TO authenticated;
+
+-- =====================================================================================
+-- BUSINESS HUB: INCASSI, SPESE & IMPOSTAZIONI FISCALI (STRICT COACH MFA AAL2)
+-- =====================================================================================
+
+CREATE TABLE IF NOT EXISTS public.business_payments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    coach_id UUID NOT NULL DEFAULT auth.uid(),
+    athlete_id UUID REFERENCES public.athletes(id) ON DELETE SET NULL,
+    client_name TEXT NOT NULL,
+    amount NUMERIC(10,2) NOT NULL CHECK (amount >= 0),
+    payment_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    method TEXT NOT NULL DEFAULT 'bonifico'
+        CHECK (method IN ('bonifico', 'contanti', 'stripe', 'paypal', 'satispay', 'pos', 'altro')),
+    payment_type TEXT NOT NULL DEFAULT 'rinnovo'
+        CHECK (payment_type IN ('nuovo', 'rinnovo', 'rata', 'singolo', 'altro')),
+    package_name TEXT,
+    status TEXT NOT NULL DEFAULT 'incassato'
+        CHECK (status IN ('incassato', 'in_attesa', 'rimborsato')),
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_business_payments_coach_date
+    ON public.business_payments(coach_id, payment_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_business_payments_athlete
+    ON public.business_payments(athlete_id)
+    WHERE athlete_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_business_payments_status
+    ON public.business_payments(status, payment_date DESC);
+
+CREATE TABLE IF NOT EXISTS public.business_expenses (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    coach_id UUID NOT NULL DEFAULT auth.uid(),
+    description TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'software'
+        CHECK (category IN ('software', 'ads', 'affitto', 'commercialista', 'formazione', 'attrezzatura', 'altro')),
+    amount NUMERIC(10,2) NOT NULL CHECK (amount >= 0),
+    expense_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    is_recurring BOOLEAN NOT NULL DEFAULT false,
+    notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_business_expenses_coach_date
+    ON public.business_expenses(coach_id, expense_date DESC);
+
+CREATE TABLE IF NOT EXISTS public.business_settings (
+    coach_id UUID PRIMARY KEY DEFAULT auth.uid(),
+    estimated_tax_rate NUMERIC(5,2) NOT NULL DEFAULT 15.00
+        CHECK (estimated_tax_rate >= 0 AND estimated_tax_rate <= 100),
+    profitability_coeff NUMERIC(5,2) NOT NULL DEFAULT 78.00
+        CHECK (profitability_coeff > 0 AND profitability_coeff <= 100),
+    inps_rate NUMERIC(5,2) NOT NULL DEFAULT 26.07
+        CHECK (inps_rate >= 0 AND inps_rate <= 100),
+    pos_fee_rate NUMERIC(5,2) NOT NULL DEFAULT 1.89
+        CHECK (pos_fee_rate >= 0 AND pos_fee_rate <= 20),
+    monthly_goal NUMERIC(10,2) NOT NULL DEFAULT 5000.00
+        CHECK (monthly_goal >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.business_payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.business_expenses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.business_settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "business_payments_coach_select_aal2" ON public.business_payments;
+DROP POLICY IF EXISTS "business_payments_coach_insert_aal2" ON public.business_payments;
+DROP POLICY IF EXISTS "business_payments_coach_update_aal2" ON public.business_payments;
+DROP POLICY IF EXISTS "business_payments_coach_delete_aal2" ON public.business_payments;
+
+CREATE POLICY "business_payments_coach_select_aal2"
+    ON public.business_payments FOR SELECT TO authenticated
+    USING (public.is_coach_aal2());
+
+CREATE POLICY "business_payments_coach_insert_aal2"
+    ON public.business_payments FOR INSERT TO authenticated
+    WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
+
+CREATE POLICY "business_payments_coach_update_aal2"
+    ON public.business_payments FOR UPDATE TO authenticated
+    USING (public.is_coach_aal2())
+    WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
+
+CREATE POLICY "business_payments_coach_delete_aal2"
+    ON public.business_payments FOR DELETE TO authenticated
+    USING (public.is_coach_aal2());
+
+DROP POLICY IF EXISTS "business_expenses_coach_select_aal2" ON public.business_expenses;
+DROP POLICY IF EXISTS "business_expenses_coach_insert_aal2" ON public.business_expenses;
+DROP POLICY IF EXISTS "business_expenses_coach_update_aal2" ON public.business_expenses;
+DROP POLICY IF EXISTS "business_expenses_coach_delete_aal2" ON public.business_expenses;
+
+CREATE POLICY "business_expenses_coach_select_aal2"
+    ON public.business_expenses FOR SELECT TO authenticated
+    USING (public.is_coach_aal2());
+
+CREATE POLICY "business_expenses_coach_insert_aal2"
+    ON public.business_expenses FOR INSERT TO authenticated
+    WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
+
+CREATE POLICY "business_expenses_coach_update_aal2"
+    ON public.business_expenses FOR UPDATE TO authenticated
+    USING (public.is_coach_aal2())
+    WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
+
+CREATE POLICY "business_expenses_coach_delete_aal2"
+    ON public.business_expenses FOR DELETE TO authenticated
+    USING (public.is_coach_aal2());
+
+DROP POLICY IF EXISTS "business_settings_coach_select_aal2" ON public.business_settings;
+DROP POLICY IF EXISTS "business_settings_coach_insert_aal2" ON public.business_settings;
+DROP POLICY IF EXISTS "business_settings_coach_update_aal2" ON public.business_settings;
+DROP POLICY IF EXISTS "business_settings_coach_delete_aal2" ON public.business_settings;
+
+CREATE POLICY "business_settings_coach_select_aal2"
+    ON public.business_settings FOR SELECT TO authenticated
+    USING (public.is_coach_aal2());
+
+CREATE POLICY "business_settings_coach_insert_aal2"
+    ON public.business_settings FOR INSERT TO authenticated
+    WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
+
+CREATE POLICY "business_settings_coach_update_aal2"
+    ON public.business_settings FOR UPDATE TO authenticated
+    USING (public.is_coach_aal2())
+    WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
+
+CREATE POLICY "business_settings_coach_delete_aal2"
+    ON public.business_settings FOR DELETE TO authenticated
+    USING (public.is_coach_aal2());
+
+REVOKE ALL ON public.business_payments FROM anon;
+REVOKE ALL ON public.business_expenses FROM anon;
+REVOKE ALL ON public.business_settings FROM anon;
+
+-- =====================================================================================
+-- AUTOMATION DECISIONS ("DA APPROVARE OGGI") — STRICT COACH MFA AAL2
+-- =====================================================================================
+
+CREATE TABLE IF NOT EXISTS public.automation_action_states (
+    action_key TEXT PRIMARY KEY,
+    coach_id UUID NOT NULL DEFAULT auth.uid(),
+    rule_type TEXT NOT NULL CHECK (rule_type IN ('inactivity', 'program_ending', 'pending_payment')),
+    athlete_id UUID REFERENCES public.athletes(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('handled', 'snoozed')),
+    snooze_until TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_automation_action_states_coach
+    ON public.automation_action_states(coach_id, updated_at DESC);
+
+ALTER TABLE public.automation_action_states ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "automation_states_coach_select_aal2" ON public.automation_action_states;
+DROP POLICY IF EXISTS "automation_states_coach_insert_aal2" ON public.automation_action_states;
+DROP POLICY IF EXISTS "automation_states_coach_update_aal2" ON public.automation_action_states;
+DROP POLICY IF EXISTS "automation_states_coach_delete_aal2" ON public.automation_action_states;
+
+CREATE POLICY "automation_states_coach_select_aal2"
+    ON public.automation_action_states FOR SELECT TO authenticated
+    USING (public.is_coach_aal2());
+
+CREATE POLICY "automation_states_coach_insert_aal2"
+    ON public.automation_action_states FOR INSERT TO authenticated
+    WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
+
+CREATE POLICY "automation_states_coach_update_aal2"
+    ON public.automation_action_states FOR UPDATE TO authenticated
+    USING (public.is_coach_aal2())
+    WITH CHECK (public.is_coach_aal2() AND coach_id = auth.uid());
+
+CREATE POLICY "automation_states_coach_delete_aal2"
+    ON public.automation_action_states FOR DELETE TO authenticated
+    USING (public.is_coach_aal2());
+
+REVOKE ALL ON public.automation_action_states FROM anon;
 
 -- Notifica ricaricamento dello schema REST
 NOTIFY pgrst, 'reload schema';

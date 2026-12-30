@@ -363,7 +363,11 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           .from('workout_exercises')
           .insert(exercisesToInsert);
 
-        if (exercisesError) throw exercisesError;
+        if (exercisesError) {
+          // Rollback: evita di lasciare una scheda fantasma vuota se l'inserimento esercizi fallisce
+          await supabase.from('workouts').delete().eq('id', newWorkout.id);
+          throw exercisesError;
+        }
       }
 
       await loadCoachTemplates();
@@ -588,6 +592,16 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           technicalLogger.error('workouts', 'POST_SAVE_ID_MISSING', msg);
           return { success: false, error: msg };
         }
+      }
+
+      // Aggiorna immediatamente la cache locale degli esercizi con i dati verificati dal DB
+      try {
+        if (typeof window !== 'undefined') {
+          const hydratedVerified = hydrateGroupTagsForExercises(verifiedExercises as WorkoutExercise[]);
+          localStorage.setItem(`ac_cached_exercises_v1_${workoutId}`, JSON.stringify(hydratedVerified));
+        }
+      } catch {
+        // ignore quota errors
       }
 
       await Promise.all([
@@ -1322,7 +1336,7 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ]).filter(Boolean) as string[]
             )
           );
-          if (workoutIdsToPrefetch.length > 0) {
+          if (workoutIdsToPrefetch.length > 0 && user?.role === 'athlete') {
             void (async () => {
               try {
                 const { data: allExData, error: allExErr } = await supabase
@@ -1542,6 +1556,27 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (workoutId) {
           const resolvedAthleteId = await resolveValidAthleteId(targetAthleteId);
           if (resolvedAthleteId) {
+            const targetWeek = weekNumber || 1;
+            const targetDay = dayName || 'Giorno 1';
+
+            // Guardia anti-duplicato: evita inserimenti multipli della stessa seduta già completata nelle ultime 12 ore
+            const twelveHoursAgoIso = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
+            const { data: recentDup } = await supabase
+              .from('workout_sessions')
+              .select('id')
+              .eq('athlete_id', resolvedAthleteId)
+              .eq('workout_id', workoutId)
+              .eq('week_number', targetWeek)
+              .eq('day_name', targetDay)
+              .eq('status', 'completed')
+              .gte('end_time', twelveHoursAgoIso)
+              .limit(1);
+
+            if (recentDup && recentDup.length > 0) {
+              console.warn('[WorkoutsContext] Self-heal saltato: sessione già completata di recente:', recentDup[0].id);
+              return { success: true };
+            }
+
             const baseSelfHeal: Record<string, unknown> = {
               athlete_id: resolvedAthleteId,
               workout_id: workoutId,
@@ -1550,8 +1585,8 @@ export const WorkoutsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               end_time: new Date().toISOString(),
               notes: notes || null,
               rpe: rpe || null,
-              week_number: weekNumber || 1,
-              day_name: dayName || 'Giorno 1',
+              week_number: targetWeek,
+              day_name: targetDay,
             };
             const enrichedSelfHeal: Record<string, unknown> = {
               ...baseSelfHeal,

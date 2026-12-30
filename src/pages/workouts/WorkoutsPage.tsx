@@ -32,6 +32,7 @@ import {
   ArrowUpDown,
   List,
   LayoutGrid,
+  Loader2,
 } from 'lucide-react';
 import { useWorkouts } from '../../context/WorkoutsContext';
 import { useAthletes } from '../../context/AthletesContext';
@@ -204,6 +205,7 @@ export const WorkoutsPage: React.FC = () => {
     let inProgressCount = 0;
     let notStartedCount = 0;
     let noWorkoutCount = 0;
+    let loadingCount = 0;
 
     athleteFoldersData.forEach((item) => {
       if (!item.hasActiveWorkout) {
@@ -211,7 +213,12 @@ export const WorkoutsPage: React.FC = () => {
         return;
       }
       const progress = progressMap.get(item.athlete.id);
-      const status = progress?.programStatus || 'not_started';
+      // Non conteggiare gli atleti ancora in verifica come "Da iniziare"
+      if (!progress || progress.status === 'loading') {
+        loadingCount++;
+        return;
+      }
+      const status = progress.programStatus;
 
       if (status === 'completed') {
         completedCount++;
@@ -232,6 +239,7 @@ export const WorkoutsPage: React.FC = () => {
       inProgressCount,
       notStartedCount,
       noWorkoutCount,
+      loadingCount,
     };
   }, [athleteFoldersData, progressMap]);
 
@@ -284,11 +292,13 @@ export const WorkoutsPage: React.FC = () => {
     reviewAthletes,
     inProgressAthletes,
     notStartedAthletes,
+    loadingAthletes,
     noWorkoutAthletes,
   } = useMemo(() => {
     const review: typeof athleteFoldersData = [];
     const inProgress: typeof athleteFoldersData = [];
     const notStarted: typeof athleteFoldersData = [];
+    const loading: typeof athleteFoldersData = [];
     const noWorkout: typeof athleteFoldersData = [];
 
     filteredAthleteFolders.forEach((item) => {
@@ -298,7 +308,12 @@ export const WorkoutsPage: React.FC = () => {
       }
 
       const progress = progressMap.get(item.athlete.id);
-      const status = progress?.programStatus || 'not_started';
+      // Separa gli atleti ancora in verifica così non vengono etichettati falsamente come "Da iniziare"
+      if (!progress || progress.status === 'loading') {
+        loading.push(item);
+        return;
+      }
+      const status = progress.programStatus;
 
       if (status === 'completed' || status === 'near_end') {
         review.push(item);
@@ -314,12 +329,14 @@ export const WorkoutsPage: React.FC = () => {
     review.sort(compareAthleteFolders);
     inProgress.sort(compareAthleteFolders);
     notStarted.sort(compareAthleteFolders);
+    loading.sort(compareAthleteFolders);
     noWorkout.sort(compareAthleteFolders);
 
     return {
       reviewAthletes: review,
       inProgressAthletes: inProgress,
       notStartedAthletes: notStarted,
+      loadingAthletes: loading,
       noWorkoutAthletes: noWorkout,
     };
   }, [filteredAthleteFolders, progressMap, compareAthleteFolders]);
@@ -1204,7 +1221,9 @@ export const WorkoutsPage: React.FC = () => {
                 <div className="p-3 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-center justify-between shadow-sm">
                   <div className="min-w-0">
                     <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">Programmi completati</span>
-                    <span className="text-xl font-black text-emerald-400 font-mono">{workoutSummaryCounters.completedCount}</span>
+                    <span className={`text-xl font-black text-emerald-400 font-mono ${workoutSummaryCounters.loadingCount > 0 ? 'animate-pulse opacity-60' : ''}`}>
+                      {workoutSummaryCounters.loadingCount > 0 ? '…' : workoutSummaryCounters.completedCount}
+                    </span>
                   </div>
                   <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
                     <CheckCircle2 className="w-4 h-4" />
@@ -1214,7 +1233,9 @@ export const WorkoutsPage: React.FC = () => {
                 <div className="p-3 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-center justify-between shadow-sm">
                   <div className="min-w-0">
                     <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">In chiusura</span>
-                    <span className="text-xl font-black text-amber-400 font-mono">{workoutSummaryCounters.nearEndCount}</span>
+                    <span className={`text-xl font-black text-amber-400 font-mono ${workoutSummaryCounters.loadingCount > 0 ? 'animate-pulse opacity-60' : ''}`}>
+                      {workoutSummaryCounters.loadingCount > 0 ? '…' : workoutSummaryCounters.nearEndCount}
+                    </span>
                   </div>
                   <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
                     <Clock className="w-4 h-4" />
@@ -1224,7 +1245,9 @@ export const WorkoutsPage: React.FC = () => {
                 <div className="p-3 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-center justify-between shadow-sm">
                   <div className="min-w-0">
                     <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">In corso</span>
-                    <span className="text-xl font-black text-sky-400 font-mono">{workoutSummaryCounters.inProgressCount}</span>
+                    <span className={`text-xl font-black text-sky-400 font-mono ${workoutSummaryCounters.loadingCount > 0 ? 'animate-pulse opacity-60' : ''}`}>
+                      {workoutSummaryCounters.loadingCount > 0 ? '…' : workoutSummaryCounters.inProgressCount}
+                    </span>
                   </div>
                   <div className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center text-sky-400 shrink-0">
                     <Activity className="w-4 h-4" />
@@ -1234,7 +1257,9 @@ export const WorkoutsPage: React.FC = () => {
                 <div className="p-3 rounded-2xl bg-slate-900/60 border border-slate-800 flex items-center justify-between shadow-sm">
                   <div className="min-w-0">
                     <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block truncate">Da iniziare</span>
-                    <span className="text-xl font-black text-slate-300 font-mono">{workoutSummaryCounters.notStartedCount}</span>
+                    <span className={`text-xl font-black text-slate-300 font-mono ${workoutSummaryCounters.loadingCount > 0 ? 'animate-pulse opacity-60' : ''}`}>
+                      {workoutSummaryCounters.loadingCount > 0 ? '…' : workoutSummaryCounters.notStartedCount}
+                    </span>
                   </div>
                   <div className="w-8 h-8 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-400 shrink-0">
                     <PlayCircle className="w-4 h-4" />
@@ -1831,6 +1856,129 @@ export const WorkoutsPage: React.FC = () => {
                     </div>
                   )}
 
+                  {/* SEZIONE CARICAMENTO: VERIFICA AVANZAMENTO */}
+                  {loadingAthletes.length > 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between pb-2 border-b border-slate-800/80">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+                              <span>Verifica Avanzamento Programmi</span>
+                            </h3>
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                              {loadingAthletes.length}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">Sincronizzazione sessioni completate in corso…</p>
+                        </div>
+                      </div>
+                      <div className={athleteLayoutMode === 'grid' ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" : "space-y-2"}>
+                        {loadingAthletes.map((item) => {
+                          const ath = item.athlete;
+                          const hasActive = item.hasActiveWorkout;
+                          const progress = progressMap.get(ath.id);
+
+                          if (athleteLayoutMode === 'grid') {
+                            return (
+                              <div
+                                key={ath.id}
+                                onClick={() => setSelectedAthleteFolderId(ath.id)}
+                                className="bg-slate-900/40 backdrop-blur-xl border border-slate-800/70 hover:border-[var(--color-primary)]/60 rounded-3xl p-5 shadow-lg hover:shadow-xl transition-all flex flex-col justify-between group cursor-pointer space-y-4"
+                              >
+                                <div className="space-y-3">
+                                  <div className="flex items-start justify-between gap-3">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      <div className="w-11 h-11 rounded-2xl bg-[var(--color-primary)] text-slate-950 font-black text-sm flex items-center justify-center shadow-md shadow-[var(--color-primary)]/15 shrink-0 group-hover:scale-105 transition-transform">
+                                        {ath.firstName.charAt(0).toUpperCase()}
+                                      </div>
+                                      <div className="min-w-0">
+                                        <h3 className="text-base font-black text-white truncate group-hover:text-[var(--color-primary)] transition-colors">
+                                          {ath.firstName} {ath.lastName}
+                                        </h3>
+                                        <p className="text-xs text-slate-400 truncate">
+                                          {ath.email || 'Senza email'}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full shrink-0 bg-slate-800/80 text-slate-400 border border-slate-700/80">
+                                      In verifica…
+                                    </span>
+                                  </div>
+                                  <AthleteWorkoutProgressBar
+                                    hasActiveWorkout={hasActive}
+                                    workoutTitle={item.activeWorkout?.title}
+                                    totalWeeks={item.activeWorkout?.total_weeks || 4}
+                                    progress={progress}
+                                    onRetry={retryProgress}
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between text-xs pt-3 border-t border-slate-800/60">
+                                  <span className="text-slate-400 font-medium">
+                                    {item.totalWorkouts} {item.totalWorkouts === 1 ? 'scheda totale' : 'schede totali'}
+                                  </span>
+                                  <span className="text-[11px] font-black text-[var(--color-primary)] group-hover:translate-x-1 transition-transform flex items-center gap-1">
+                                    <span>Apri</span>
+                                    <span>→</span>
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          return (
+                            <div
+                              key={ath.id}
+                              onClick={() => setSelectedAthleteFolderId(ath.id)}
+                              className="bg-slate-900/40 backdrop-blur-xl border border-slate-800/70 hover:border-[var(--color-primary)]/60 rounded-2xl p-3.5 sm:p-4 shadow-sm hover:shadow-xl transition-all grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-center group cursor-pointer"
+                            >
+                              <div className="lg:col-span-4 flex items-center gap-3.5 min-w-0">
+                                <div className="w-10 h-10 rounded-2xl bg-[var(--color-primary)] text-slate-950 font-black text-sm flex items-center justify-center shadow-md shadow-[var(--color-primary)]/15 shrink-0 group-hover:scale-105 transition-transform">
+                                  {ath.firstName.charAt(0).toUpperCase()}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2">
+                                    <h3 className="text-sm font-black text-white truncate group-hover:text-[var(--color-primary)] transition-colors">
+                                      {ath.firstName} {ath.lastName}
+                                    </h3>
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 bg-slate-800/80 text-slate-400 border border-slate-700/80">
+                                      In verifica…
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-slate-400 truncate mt-0.5">
+                                    {ath.email || 'Senza email'}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="lg:col-span-6 min-w-0">
+                                <AthleteWorkoutProgressBar
+                                  hasActiveWorkout={hasActive}
+                                  workoutTitle={item.activeWorkout?.title}
+                                  totalWeeks={item.activeWorkout?.total_weeks || 4}
+                                  progress={progress}
+                                  onRetry={retryProgress}
+                                />
+                              </div>
+                              <div className="lg:col-span-2 flex justify-end">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedAthleteFolderId(ath.id);
+                                  }}
+                                  className="w-full lg:w-auto px-4 py-2 rounded-xl bg-slate-800 group-hover:bg-[var(--color-primary)] text-slate-300 group-hover:text-slate-950 font-black text-xs transition-all flex items-center justify-center gap-1.5 shadow-sm group-hover:shadow-md cursor-pointer"
+                                >
+                                  <span>Apri</span>
+                                  <span className="group-hover:translate-x-0.5 transition-transform">→</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* SEZIONE 4: SENZA SCHEDA */}
                   {noWorkoutAthletes.length > 0 && athleteFilterStatus !== 'active_workout' && (
                     <div className="space-y-2.5">
@@ -1965,7 +2113,7 @@ export const WorkoutsPage: React.FC = () => {
                   )}
 
                   {/* STATO VUOTO NESSUN RISULTATO */}
-                  {reviewAthletes.length === 0 && inProgressAthletes.length === 0 && notStartedAthletes.length === 0 && (noWorkoutAthletes.length === 0 || athleteFilterStatus === 'active_workout') && (
+                  {reviewAthletes.length === 0 && inProgressAthletes.length === 0 && notStartedAthletes.length === 0 && loadingAthletes.length === 0 && (noWorkoutAthletes.length === 0 || athleteFilterStatus === 'active_workout') && (
                     <div className="p-12 text-center text-slate-400 bg-slate-900/20 border border-slate-800 rounded-3xl space-y-2">
                       <Users className="w-8 h-8 mx-auto text-slate-500 opacity-50" />
                       <p className="text-sm font-bold text-slate-300">Nessun atleta trovato con i filtri selezionati</p>

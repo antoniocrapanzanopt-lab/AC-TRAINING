@@ -22,6 +22,8 @@ export interface PastSessionHistoryEntry {
   notes?: string | null;
   dayName?: string | null;
   weekNumber?: number | null;
+  workoutId?: string | null;
+  workoutTitle?: string | null;
   repsTarget?: string | null;
   setsPrescribed?: number | null;
   exerciseNotes?: string | null;
@@ -153,6 +155,8 @@ export async function fetchAthletePreviousExerciseHistory(
         notes,
         day_name,
         week_number,
+        workout_id,
+        workouts ( title ),
         exercise_logs (
           id,
           exercise_id,
@@ -163,6 +167,7 @@ export async function fetchAthletePreviousExerciseHistory(
           workout_exercises (
             id,
             name,
+            exercise_catalog_id,
             day_name,
             week_number,
             sets,
@@ -190,6 +195,8 @@ export async function fetchAthletePreviousExerciseHistory(
       notes?: string | null;
       day_name?: string | null;
       week_number?: number | null;
+      workout_id?: string | null;
+      workouts?: { title?: string | null } | null;
       exercise_logs?: Array<{
         id?: string;
         exercise_id?: string;
@@ -201,6 +208,7 @@ export async function fetchAthletePreviousExerciseHistory(
         workout_exercises?: {
           id?: string;
           name?: string;
+          exercise_catalog_id?: string | null;
           day_name?: string | null;
           week_number?: number | null;
           sets?: number | null;
@@ -218,11 +226,13 @@ export async function fetchAthletePreviousExerciseHistory(
       return timeB - timeA;
     });
 
-    // Accumulatore per esercizio (chiave primaria = nome normalizzato dell'esercizio)
-    // Questo raggruppa le prestazioni dello STESSO esercizio anche se svolto in settimane diverse con UUID differenti
+    // Accumulatore per esercizio (chiave primaria = exercise_catalog_id se presente, altrimenti nome normalizzato)
+    // Così i carichi seguono l'esercizio tra schede diverse e anche se l'etichetta viene leggermente rinominata
     const accumulatorMap = new Map<string, {
       canonicalName: string;
       associatedIds: Set<string>;
+      associatedCatalogIds: Set<string>;
+      associatedNames: Set<string>;
       latestDate: string;
       latestFormattedDate: string;
       latestSets: PreviousSetData[];
@@ -249,6 +259,8 @@ export async function fetchAthletePreviousExerciseHistory(
       const sessionExMap = new Map<string, {
         name: string;
         exerciseIds: Set<string>;
+        catalogIds: Set<string>;
+        rawNames: Set<string>;
         sets: PreviousSetData[];
         feedback?: string | null;
         dayName?: string | null;
@@ -260,14 +272,20 @@ export async function fetchAthletePreviousExerciseHistory(
 
       for (const log of logs) {
         const exId = (log.exercise_id || log.workout_exercises?.id || '').trim();
+        const catalogId = (log.workout_exercises?.exercise_catalog_id || '').trim();
         const rawName = (log.workout_exercises?.name || log.exercise_name || '').trim();
         const exName = rawName || 'Esercizio';
-        const normKey = normalizeName(exName) || (exId ? `id_${exId}` : 'esercizio_ignoto');
+        const normNameKey = normalizeName(exName);
+        const normKey = catalogId
+          ? `cat_${catalogId}`
+          : normNameKey || (exId ? `id_${exId}` : 'esercizio_ignoto');
 
         if (!sessionExMap.has(normKey)) {
           sessionExMap.set(normKey, {
             name: exName,
             exerciseIds: new Set<string>(),
+            catalogIds: new Set<string>(),
+            rawNames: new Set<string>(),
             sets: [],
             feedback: null,
             dayName: log.workout_exercises?.day_name || session.day_name || null,
@@ -280,6 +298,8 @@ export async function fetchAthletePreviousExerciseHistory(
 
         const currentEntry = sessionExMap.get(normKey)!;
         if (exId) currentEntry.exerciseIds.add(exId);
+        if (catalogId) currentEntry.catalogIds.add(catalogId);
+        if (rawName) currentEntry.rawNames.add(rawName);
         if (rawName && currentEntry.name === 'Esercizio') currentEntry.name = rawName;
         if (!currentEntry.dayName && (log.workout_exercises?.day_name || session.day_name)) {
           currentEntry.dayName = log.workout_exercises?.day_name || session.day_name || null;
@@ -324,6 +344,10 @@ export async function fetchAthletePreviousExerciseHistory(
       for (const [normKey, val] of sessionExMap.entries()) {
         val.sets.sort((a, b) => a.setNumber - b.setNumber);
 
+        const cleanedWorkoutTitle = session.workouts?.title
+          ? session.workouts.title.replace(/\s*\(copia\)\s*/gi, ' ').replace(/\s+/g, ' ').trim()
+          : null;
+
         const displayNote = val.feedback || session.notes || null;
         const entry: PastSessionHistoryEntry = {
           sessionId: session.id,
@@ -333,6 +357,8 @@ export async function fetchAthletePreviousExerciseHistory(
           notes: displayNote,
           dayName: val.dayName || session.day_name || null,
           weekNumber: val.weekNumber ?? session.week_number ?? null,
+          workoutId: session.workout_id || null,
+          workoutTitle: cleanedWorkoutTitle,
           repsTarget: val.repsTarget || null,
           setsPrescribed: val.setsPrescribed ?? val.sets.length,
           exerciseNotes: val.exerciseNotes || null,
@@ -348,6 +374,8 @@ export async function fetchAthletePreviousExerciseHistory(
           accumulatorMap.set(normKey, {
             canonicalName: val.name,
             associatedIds: new Set<string>(val.exerciseIds),
+            associatedCatalogIds: new Set<string>(val.catalogIds),
+            associatedNames: new Set<string>(val.rawNames),
             latestDate: sessionDate,
             latestFormattedDate: formattedDate,
             latestSets: val.sets,
@@ -356,8 +384,10 @@ export async function fetchAthletePreviousExerciseHistory(
           });
         } else {
           const acc = accumulatorMap.get(normKey)!;
-          // Unisci tutti gli ID esercizio associati storicamente
+          // Unisci tutti gli ID esercizio, catalog ID e nomi associati storicamente
           val.exerciseIds.forEach((id) => acc.associatedIds.add(id));
+          val.catalogIds.forEach((id) => acc.associatedCatalogIds.add(id));
+          val.rawNames.forEach((n) => acc.associatedNames.add(n));
           acc.pastSessions.push(entry);
 
           // Se l'accumulatore non aveva ancora carichi validi (ad es. la sessione più recente era vuota)
@@ -387,19 +417,33 @@ export async function fetchAthletePreviousExerciseHistory(
         allPastSessions: acc.pastSessions,
       };
 
-      // A. Mappa su TUTTI gli UUID associati a questo esercizio nelle varie settimane o template
+      // A. Mappa su TUTTI i catalog ID associati (chiave stabile tra schede diverse)
+      for (const catId of acc.associatedCatalogIds) {
+        historyMap[`cat_${catId}`] = historyItem;
+        if (!historyMap[catId]) historyMap[catId] = historyItem;
+      }
+
+      // B. Mappa su TUTTI gli UUID associati a questo esercizio nelle varie settimane o template
       for (const exId of acc.associatedIds) {
         historyMap[exId] = historyItem;
       }
 
-      // B. Mappa su chiave normalizzata infallibile
+      // C. Mappa su chiave normalizzata e su tutti i nomi storici (fallback per schede vecchie senza catalog_id)
+      const normCanonical = normalizeName(acc.canonicalName);
+      if (normCanonical) historyMap[normCanonical] = historyItem;
       historyMap[normKey] = historyItem;
 
-      // C. Mappa su nome lowercase
+      for (const rawName of acc.associatedNames) {
+        const nKey = normalizeName(rawName);
+        if (nKey && !historyMap[nKey]) historyMap[nKey] = historyItem;
+        const lKey = rawName.toLowerCase().trim();
+        if (lKey && !historyMap[lKey]) historyMap[lKey] = historyItem;
+        if (!historyMap[rawName]) historyMap[rawName] = historyItem;
+      }
+
+      // D. Mappa su nome lowercase e originale
       const lowerKey = acc.canonicalName.toLowerCase().trim();
       historyMap[lowerKey] = historyItem;
-
-      // D. Mappa su nome originale
       historyMap[acc.canonicalName] = historyItem;
     }
 

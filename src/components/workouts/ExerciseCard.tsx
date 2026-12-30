@@ -191,12 +191,12 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
                 e.stopPropagation();
                 setShowAnatomyModal(true);
               }}
-              className="min-w-[44px] min-h-[44px] px-3 h-11 rounded-xl sm:rounded-2xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-400 hover:text-white transition-all active:scale-95 cursor-pointer shadow-sm flex items-center justify-center gap-1.5 shrink-0 z-10"
+              className="min-w-[44px] min-h-[44px] px-3 h-11 rounded-xl sm:rounded-2xl bg-[var(--color-surface-strong)] hover:border-cyan-400/50 border border-[var(--color-border)] text-[var(--color-text)] transition-all active:scale-95 cursor-pointer shadow-sm flex items-center justify-center gap-1.5 shrink-0 z-10"
               title="Video Tutorial & Guida Esecuzione 3D"
               aria-label="Video Tutorial & Guida Esecuzione"
             >
-              <Video className="w-4 h-4 sm:w-5 sm:h-5" />
-              <span className="text-xs font-black hidden sm:inline">Video 3D</span>
+              <Video className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-500 dark:text-cyan-400" />
+              <span className="text-xs font-bold hidden sm:inline">Video 3D</span>
             </button>
 
             {isActive ? (
@@ -282,7 +282,7 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
           {/* Badge RIR/RPE & Recupero */}
           <div className="flex items-center gap-2">
             {exercise.rir_target && exercise.rir_target !== '-' && (
-              <span className="px-3 py-1 rounded-xl bg-purple-500/20 text-purple-200 font-black border border-purple-500/40 text-xs sm:text-sm">
+              <span className="px-3 py-1 rounded-xl bg-[var(--color-surface-strong)] text-[var(--color-text)] font-bold border border-[var(--color-border)] text-xs sm:text-sm">
                 {exercise.rir_target.toUpperCase().includes('RIR') || exercise.rir_target.toUpperCase().includes('RPE')
                   ? exercise.rir_target
                   : `RIR ${exercise.rir_target}`}
@@ -291,17 +291,17 @@ export const ExerciseCard: React.FC<ExerciseCardProps> = React.memo(({
 
             {exercise.rest_seconds !== undefined && exercise.rest_seconds !== null ? (
               <span
-                className={`px-3 py-1 rounded-xl font-black border font-mono text-xs sm:text-sm flex items-center gap-1.5 ${
+                className={`px-3 py-1 rounded-xl font-bold border font-mono text-xs sm:text-sm flex items-center gap-1.5 ${
                   isGrouped && groupInfo && groupInfo.positionInGroup < groupInfo.groupSize - 1
-                    ? 'bg-purple-500/20 text-purple-200 border-purple-500/45'
-                    : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    ? 'bg-amber-400/15 text-amber-700 dark:text-amber-300 border-amber-400/40'
+                    : 'bg-[var(--color-surface-strong)] text-[var(--color-text)] border-[var(--color-border)]'
                 }`}
               >
                 <Clock
                   className={`w-4 h-4 ${
                     isGrouped && groupInfo && groupInfo.positionInGroup < groupInfo.groupSize - 1
-                      ? 'text-purple-300'
-                      : 'text-emerald-400'
+                      ? 'text-amber-500'
+                      : 'text-cyan-500 dark:text-cyan-400'
                   }`}
                 />
                 {isGrouped && groupInfo && groupInfo.positionInGroup < groupInfo.groupSize - 1

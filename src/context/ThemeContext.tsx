@@ -415,8 +415,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setActiveMode(finalMode);
     setActiveAccent(finalAccent);
 
+    // Applicazione immediata e sincrona al DOM (evita ritardi o mancati aggiornamenti)
+    const resolvedTheme: 'dark' | 'light' =
+      finalMode === 'system'
+        ? (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        : finalMode;
+    applyTokensToDOM(finalAccent, resolvedTheme);
+
     window.dispatchEvent(new Event('theme_color_changed'));
-  }, [activeMode, activeAccent, savedPreferences.customAccentColor]);
+  }, [activeMode, activeAccent, savedPreferences.customAccentColor, applyTokensToDOM]);
 
   // 5. Annulla l'anteprima e torna al tema salvato
   const cancelPreview = useCallback(() => {

@@ -20,6 +20,7 @@ import {
   VolumeSummaryResult,
   VolumeStatusType,
 } from '../../utils/muscleVolumeCalculator';
+import { calculateWorkDistributionFromProgram } from '../../utils/analytics/intensityAndWorkDistribution';
 import { MuscleVolumeRadarChart } from './MuscleVolumeRadarChart';
 
 interface MuscleVolumeSummaryProps {
@@ -73,6 +74,23 @@ export const MuscleVolumeSummary: React.FC<MuscleVolumeSummaryProps> = ({
       totalWeeks,
     });
   }, [exercises, libraryExercises, scope, compareWeek, activeDay, totalWeeks]);
+
+  // Calcolo distribuzione del lavoro (Fondamentali / Complementari / Isolamento) sullo scope attivo
+  const scopedWorkDistribution = useMemo(() => {
+    const filtered = exercises.filter((ex) => {
+      if (scope === 'day') {
+        return (ex.week_number || 1) === activeWeek && (ex.day_name || 'Giorno A') === activeDay;
+      }
+      if (scope === 'week') {
+        return (ex.week_number || 1) === activeWeek;
+      }
+      return true;
+    });
+    return calculateWorkDistributionFromProgram({
+      exercises: filtered,
+      libraryExercises,
+    });
+  }, [exercises, libraryExercises, scope, activeWeek, activeDay]);
 
   const hasVolume = volumeData.muscleDetails.length > 0;
   const maxTotalSets = useMemo(() => {
@@ -514,6 +532,45 @@ export const MuscleVolumeSummary: React.FC<MuscleVolumeSummaryProps> = ({
                     </tbody>
                   </table>
                 </div>
+
+                {/* MINI-BARRA DISTRIBUZIONE RUOLI (FONDAMENTALI / COMPLEMENTARI / ISOLAMENTO) */}
+                {scopedWorkDistribution.totalWorkingSets > 0 && (
+                  <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800/80 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Layers className="w-4 h-4 text-amber-400" />
+                        <span className="text-xs font-black text-white uppercase tracking-wider">
+                          Distribuzione del Lavoro ({scopedWorkDistribution.totalWorkingSets} serie)
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {scopedWorkDistribution.roles
+                          .filter((r) => r.sets > 0)
+                          .map((r) => (
+                            <span
+                              key={r.role}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${r.badgeClass}`}
+                            >
+                              {r.role}: {r.setsPct}% ({r.sets}s)
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+
+                    <div className="h-2.5 w-full rounded-full overflow-hidden bg-slate-900 border border-slate-800 flex">
+                      {scopedWorkDistribution.roles.map((r) =>
+                        r.setsPct > 0 ? (
+                          <div
+                            key={r.role}
+                            style={{ width: `${r.setsPct}%`, backgroundColor: r.colorHex }}
+                            title={`${r.role}: ${r.setsPct}% (${r.sets} serie)`}
+                            className="h-full transition-all"
+                          />
+                        ) : null
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* BOX ESERCIZI SPECIALI / NON CLASSIFICATI (Mobilità, Conditioning, Full Body, Needs Review) */}
                 {volumeData.unclassifiedExercises.length > 0 && (

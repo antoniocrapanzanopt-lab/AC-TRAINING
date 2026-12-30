@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Dumbbell,
   Calendar,
@@ -6,9 +6,13 @@ import {
   ChevronDown,
   ChevronUp,
   Activity,
-  FolderArchive,
   CheckCircle2,
-  Layers,
+  Search,
+  X,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+  AlertCircle,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { isSessionWithinAssignmentCycle } from '../../services/workoutProgressService';
@@ -60,21 +64,43 @@ interface AthleteWorkoutHistoryProps {
   activeWorkoutTitle?: string;
   activeAssignedDate?: string | null;
   initialSessions?: SessionRow[];
+  defaultExpanded?: boolean;
+  defaultView?: 'sessions' | 'exercises';
 }
 
-interface WorkoutWeekBucket {
+interface ExerciseHistorySessionEntry {
+  sessionId: string;
+  date: string;
+  dayName: string;
   weekNumber: number;
-  sessions: PastSession[];
+  sets: { setNumber: number; reps: number; weightKg: number }[];
+  topWeightKg: number;
 }
 
-interface WorkoutGroupBucket {
-  groupKey: string;
-  workoutTitle: string;
-  isActiveWorkout: boolean;
-  totalSessions: number;
+interface ExerciseHistorySummary {
+  key: string;
+  name: string;
   latestDate: string;
-  weeks: WorkoutWeekBucket[];
+  latestTopWeightKg: number;
+  bestWeightKg: number;
+  deltaVsPrevKg: number | null;
+  sessions: ExerciseHistorySessionEntry[];
 }
+
+interface ExerciseLogQueryRow {
+  session_id?: string;
+  set_number: number;
+  reps_completed: number | null;
+  weight_kg: number | null;
+  notes: string | null;
+  workout_exercises: { name?: string; week_number?: number; day_name?: string } | null;
+}
+
+type HistoryViewMode = 'sessions' | 'exercises';
+type SessionScope = 'active' | 'all';
+
+const INITIAL_VISIBLE_SESSIONS = 8;
+const MAX_SESSIONS_FOR_EXERCISE_HISTORY = 60;
 
 const cleanWorkoutTitle = (raw?: string | null, fallback?: string): string => {
   const cleanedFallback = (fallback || 'Programma Personalizzato')
@@ -113,11 +139,25 @@ const computeSafeDurationMinutes = (
     return null;
   }
   const mins = Math.round((endMs - startMs) / 60000);
-  // Filtra durate non realistiche (< 1 min o > 240 min / 4 ore dovute a bozze rimaste aperte giorni)
   if (!Number.isFinite(mins) || mins < 1 || mins > 240) {
     return null;
   }
   return mins;
+};
+
+const formatWeight = (kg: number): string => {
+  if (!Number.isFinite(kg)) return '0';
+  return Number.isInteger(kg) ? String(kg) : kg.toFixed(1).replace(/\.0$/, '');
+};
+
+const formatDateShort = (dateStr: string): string => {
+  const d = new Date(`${dateStr.slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('it-IT', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
 };
 
 export const AthleteWorkoutHistory: React.FC<AthleteWorkoutHistoryProps> = ({
@@ -127,8 +167,10 @@ export const AthleteWorkoutHistory: React.FC<AthleteWorkoutHistoryProps> = ({
   activeWorkoutTitle,
   activeAssignedDate,
   initialSessions,
+  defaultExpanded = false,
+  defaultView = 'sessions',
 }) => {
-  const mapSessions = React.useCallback(
+  const mapSessions = useCallback(
     (sessionList: SessionRow[]): PastSession[] => {
       const sorted = sessionList.slice().sort((a, b) => {
         const timeA = new Date(a.end_time || a.start_time || 0).getTime();
@@ -179,8 +221,7 @@ export const AthleteWorkoutHistory: React.FC<AthleteWorkoutHistoryProps> = ({
         };
       });
 
-      // Deduplicazione intelligente: se nello stesso giorno solare l'atleta ha salvato 2 volte
-      // la medesima seduta (stessa scheda + settimana + nome giorno), mantiene la più completa/recente
+      // Deduplica se nello stesso giorno solare l'atleta ha salvato 2 volte la stessa seduta
       const deduped: PastSession[] = [];
       const seenKeys = new Set<string>();
       for (const item of mapped) {
@@ -217,20 +258,27 @@ export const AthleteWorkoutHistory: React.FC<AthleteWorkoutHistoryProps> = ({
   });
 
   const [loadingSessions, setLoadingSessions] = useState<boolean>(false);
-  const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(defaultExpanded);
+  const [viewMode, setViewMode] = useState<HistoryViewMode>(defaultView);
+  const [sessionScope, setSessionScope] = useState<SessionScope>('all');
+  const [visibleSessionsCount, setVisibleSessionsCount] = useState<number>(INITIAL_VISIBLE_SESSIONS);
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
-  const [openWeekKeys, setOpenWeekKeys] = useState<Record<string, boolean>>({});
-  const [isArchiveOpen, setIsArchiveOpen] = useState<boolean>(false);
-  const [openArchiveWorkoutKeys, setOpenArchiveWorkoutKeys] = useState<Record<string, boolean>>({});
   const [sessionLogsMap, setSessionLogsMap] = useState<Record<string, PastSessionExercise[]>>({});
   const [loadingLogsId, setLoadingLogsId] = useState<string | null>(null);
+
+  // Stato vista "Per Esercizio"
+  const [exerciseSearch, setExerciseSearch] = useState<string>('');
+  const [exerciseHistory, setExerciseHistory] = useState<ExerciseHistorySummary[]>([]);
+  const [loadingExerciseHistory, setLoadingExerciseHistory] = useState<boolean>(false);
+  const [hasLoadedExerciseHistory, setHasLoadedExerciseHistory] = useState<boolean>(false);
+  const [expandedExerciseKey, setExpandedExerciseKey] = useState<string | null>(null);
 
   const idsKey = (athleteIds || []).filter(Boolean).sort().join(',');
   const targetAthleteIds = useMemo(() => {
     return Array.from(new Set([athleteId, ...(athleteIds || [])].filter(Boolean)));
   }, [athleteId, idsKey]);
 
-  const fetchPastSessions = React.useCallback(async () => {
+  const fetchPastSessions = useCallback(async () => {
     if (targetAthleteIds.length === 0) {
       setLoadingSessions(false);
       return;
@@ -287,9 +335,7 @@ export const AthleteWorkoutHistory: React.FC<AthleteWorkoutHistoryProps> = ({
         sessionList = (primaryRes.data || []) as Record<string, unknown>[];
       }
 
-      if (sessionList) {
-        setPastSessions(mapSessions(sessionList as unknown as SessionRow[]));
-      }
+      setPastSessions(mapSessions(sessionList as unknown as SessionRow[]));
     } catch (err) {
       console.warn('Errore lettura storico workout atleta:', err);
     } finally {
@@ -302,11 +348,32 @@ export const AthleteWorkoutHistory: React.FC<AthleteWorkoutHistoryProps> = ({
       setPastSessions(mapSessions(initialSessions));
       setLoadingSessions(false);
     } else if (isHistoryOpen) {
-      fetchPastSessions();
+      void fetchPastSessions();
     } else {
       setLoadingSessions(false);
     }
   }, [initialSessions, isHistoryOpen, fetchPastSessions, mapSessions]);
+
+  useEffect(() => {
+    if (pastSessions.length === 0 && (!initialSessions || initialSessions.length === 0)) {
+      void fetchPastSessions();
+    }
+
+    const handleWorkoutCompleted = () => {
+      setHasLoadedExerciseHistory(false);
+      setTimeout(() => {
+        void fetchPastSessions();
+      }, 500);
+    };
+
+    window.addEventListener('athlete_workout_completed', handleWorkoutCompleted);
+    window.addEventListener('athlete_workout_skipped', handleWorkoutCompleted);
+
+    return () => {
+      window.removeEventListener('athlete_workout_completed', handleWorkoutCompleted);
+      window.removeEventListener('athlete_workout_skipped', handleWorkoutCompleted);
+    };
+  }, [fetchPastSessions, initialSessions, pastSessions.length]);
 
   const loadLogsForSession = async (sessionId: string) => {
     if (sessionLogsMap[sessionId] || loadingLogsId === sessionId) return;
@@ -325,14 +392,6 @@ export const AthleteWorkoutHistory: React.FC<AthleteWorkoutHistoryProps> = ({
         .order('set_number', { ascending: true });
 
       if (!error && data) {
-        interface ExerciseLogQueryRow {
-          set_number: number;
-          reps_completed: number | null;
-          weight_kg: number | null;
-          notes: string | null;
-          workout_exercises: { name?: string; week_number?: number; day_name?: string } | null;
-        }
-
         const exMap = new Map<
           string,
           { sets: { setNumber: number; reps: number; weightKg: number }[]; notesSet: Set<string> }
@@ -369,49 +428,6 @@ export const AthleteWorkoutHistory: React.FC<AthleteWorkoutHistoryProps> = ({
         );
 
         setSessionLogsMap((prev) => ({ ...prev, [sessionId]: exercises }));
-      } else {
-        try {
-          const localLogsMap = JSON.parse(
-            localStorage.getItem('builder_completed_session_logs') || '{}'
-          );
-          const localLogs = localLogsMap[sessionId];
-          if (Array.isArray(localLogs) && localLogs.length > 0) {
-            const exMap = new Map<
-              string,
-              { sets: { setNumber: number; reps: number; weightKg: number }[]; notesSet: Set<string> }
-            >();
-            localLogs.forEach(
-              (l: {
-                exercise_id?: string;
-                set_number?: number;
-                reps_completed?: number;
-                weight_kg?: number;
-                notes?: string;
-              }) => {
-                const exName = 'Esercizio Registrato';
-                if (!exMap.has(exName))
-                  exMap.set(exName, { sets: [], notesSet: new Set<string>() });
-                const entry = exMap.get(exName)!;
-                entry.sets.push({
-                  setNumber: l.set_number || 1,
-                  reps: l.reps_completed || 0,
-                  weightKg: l.weight_kg || 0,
-                });
-                if (l.notes) entry.notesSet.add(l.notes);
-              }
-            );
-            const exercises: PastSessionExercise[] = Array.from(exMap.entries()).map(
-              ([name, { sets, notesSet }]) => ({
-                name,
-                sets: sets.sort((a, b) => a.setNumber - b.setNumber),
-                notes: Array.from(notesSet).join(' • '),
-              })
-            );
-            setSessionLogsMap((prev) => ({ ...prev, [sessionId]: exercises }));
-          }
-        } catch {
-          // ignore local fallback error
-        }
       }
     } catch (err) {
       console.warn('Errore lazy-load logs sessione:', err);
@@ -420,318 +436,211 @@ export const AthleteWorkoutHistory: React.FC<AthleteWorkoutHistoryProps> = ({
     }
   };
 
-  const handleToggleExpand = (sessionId: string) => {
+  // Carica in un colpo solo lo storico carichi raggruppato per esercizio
+  const loadExerciseHistory = useCallback(async () => {
+    const completedSessions = pastSessions
+      .filter((s) => s.status !== 'skipped')
+      .slice(0, MAX_SESSIONS_FOR_EXERCISE_HISTORY);
+
+    if (completedSessions.length === 0) {
+      setExerciseHistory([]);
+      setHasLoadedExerciseHistory(true);
+      return;
+    }
+
+    setLoadingExerciseHistory(true);
+    try {
+      const sessionById = new Map<string, PastSession>();
+      completedSessions.forEach((s) => sessionById.set(s.id, s));
+      const sessionIds = completedSessions.map((s) => s.id);
+
+      const allRows: ExerciseLogQueryRow[] = [];
+      const CHUNK_SIZE = 20;
+      const PAGE_SIZE = 1000;
+
+      for (let i = 0; i < sessionIds.length; i += CHUNK_SIZE) {
+        const chunk = sessionIds.slice(i, i + CHUNK_SIZE);
+        let offset = 0;
+
+        while (true) {
+          const { data, error } = await supabase
+            .from('exercise_logs')
+            .select(`
+              session_id,
+              set_number,
+              reps_completed,
+              weight_kg,
+              notes,
+              workout_exercises ( name, week_number, day_name )
+            `)
+            .in('session_id', chunk)
+            .order('set_number', { ascending: true })
+            .range(offset, offset + PAGE_SIZE - 1);
+
+          if (error || !data) break;
+          allRows.push(...(data as unknown as ExerciseLogQueryRow[]));
+          if (data.length < PAGE_SIZE) break;
+          offset += PAGE_SIZE;
+        }
+      }
+
+      // Mappa: exerciseKey -> { displayName, bySession: Map<sessionId, sets[]> }
+      const byExercise = new Map<
+        string,
+        {
+          name: string;
+          bySession: Map<string, { setNumber: number; reps: number; weightKg: number }[]>;
+        }
+      >();
+
+      for (const row of allRows) {
+        const sId = typeof row.session_id === 'string' ? row.session_id : '';
+        const session = sessionById.get(sId);
+        const rawName = row.workout_exercises?.name?.trim();
+        if (!session || !rawName) continue;
+
+        const key = rawName.toLowerCase();
+        let exEntry = byExercise.get(key);
+        if (!exEntry) {
+          exEntry = { name: rawName, bySession: new Map() };
+          byExercise.set(key, exEntry);
+        }
+
+        let setsArr = exEntry.bySession.get(sId);
+        if (!setsArr) {
+          setsArr = [];
+          exEntry.bySession.set(sId, setsArr);
+        }
+        setsArr.push({
+          setNumber: row.set_number || setsArr.length + 1,
+          reps: row.reps_completed || 0,
+          weightKg: Number(row.weight_kg) || 0,
+        });
+      }
+
+      const summaries: ExerciseHistorySummary[] = Array.from(byExercise.entries()).map(
+        ([key, { name, bySession }]) => {
+          const sessions: ExerciseHistorySessionEntry[] = Array.from(bySession.entries())
+            .map(([sId, sets]) => {
+              const s = sessionById.get(sId)!;
+              const sortedSets = sets.sort((a, b) => a.setNumber - b.setNumber);
+              const topWeightKg = sortedSets.reduce(
+                (max, set) => Math.max(max, set.weightKg),
+                0
+              );
+              return {
+                sessionId: sId,
+                date: s.date,
+                dayName: s.dayName,
+                weekNumber: s.weekNumber,
+                sets: sortedSets,
+                topWeightKg,
+              };
+            })
+            .sort((a, b) => b.date.localeCompare(a.date));
+
+          const latestTopWeightKg = sessions[0]?.topWeightKg || 0;
+          const prevTopWeightKg = sessions[1]?.topWeightKg;
+          const deltaVsPrevKg =
+            sessions.length >= 2 && typeof prevTopWeightKg === 'number'
+              ? Number((latestTopWeightKg - prevTopWeightKg).toFixed(1))
+              : null;
+          const bestWeightKg = sessions.reduce(
+            (max, entry) => Math.max(max, entry.topWeightKg),
+            0
+          );
+
+          return {
+            key,
+            name,
+            latestDate: sessions[0]?.date || '',
+            latestTopWeightKg,
+            bestWeightKg,
+            deltaVsPrevKg,
+            sessions,
+          };
+        }
+      );
+
+      summaries.sort((a, b) => {
+        const dateDiff = b.latestDate.localeCompare(a.latestDate);
+        if (dateDiff !== 0) return dateDiff;
+        return a.name.localeCompare(b.name, 'it');
+      });
+
+      setExerciseHistory(summaries);
+      setHasLoadedExerciseHistory(true);
+    } catch (err) {
+      console.warn('Errore caricamento storico per esercizio:', err);
+    } finally {
+      setLoadingExerciseHistory(false);
+    }
+  }, [pastSessions]);
+
+  useEffect(() => {
+    if (
+      isHistoryOpen &&
+      viewMode === 'exercises' &&
+      !hasLoadedExerciseHistory &&
+      !loadingExerciseHistory &&
+      pastSessions.length > 0
+    ) {
+      void loadExerciseHistory();
+    }
+  }, [
+    isHistoryOpen,
+    viewMode,
+    hasLoadedExerciseHistory,
+    loadingExerciseHistory,
+    pastSessions.length,
+    loadExerciseHistory,
+  ]);
+
+  // Determina quali sedute appartengono alla scheda attiva
+  const { activeSessions, hasBothScopes } = useMemo(() => {
+    const cleanedActiveTitle = cleanWorkoutTitle(activeWorkoutTitle).toLowerCase();
+    const active = pastSessions.filter((s) => {
+      const withinCycle = isSessionWithinAssignmentCycle(
+        { end_time: s.date },
+        activeAssignedDate
+      );
+      if (!withinCycle) return false;
+      return (
+        (Boolean(activeWorkoutId) && s.workoutId === activeWorkoutId) ||
+        (Boolean(cleanedActiveTitle) && s.workoutTitle.toLowerCase() === cleanedActiveTitle)
+      );
+    });
+    return {
+      activeSessions: active,
+      hasBothScopes: active.length > 0 && active.length < pastSessions.length,
+    };
+  }, [pastSessions, activeWorkoutId, activeWorkoutTitle, activeAssignedDate]);
+
+  const filteredSessions = useMemo(() => {
+    if (hasBothScopes && sessionScope === 'active') {
+      return activeSessions;
+    }
+    return pastSessions;
+  }, [hasBothScopes, sessionScope, activeSessions, pastSessions]);
+
+  const visibleSessions = useMemo(
+    () => filteredSessions.slice(0, visibleSessionsCount),
+    [filteredSessions, visibleSessionsCount]
+  );
+
+  const filteredExercises = useMemo(() => {
+    const q = exerciseSearch.trim().toLowerCase();
+    if (!q) return exerciseHistory;
+    return exerciseHistory.filter((ex) => ex.name.toLowerCase().includes(q));
+  }, [exerciseHistory, exerciseSearch]);
+
+  const handleToggleSession = (sessionId: string) => {
     if (expandedSessionId === sessionId) {
       setExpandedSessionId(null);
     } else {
       setExpandedSessionId(sessionId);
-      loadLogsForSession(sessionId);
+      void loadLogsForSession(sessionId);
     }
-  };
-
-  useEffect(() => {
-    if (pastSessions.length === 0 && (!initialSessions || initialSessions.length === 0)) {
-      fetchPastSessions();
-    }
-
-    const handleWorkoutCompleted = () => {
-      setTimeout(() => fetchPastSessions(), 500);
-    };
-
-    window.addEventListener('athlete_workout_completed', handleWorkoutCompleted);
-    window.addEventListener('athlete_workout_skipped', handleWorkoutCompleted);
-
-    return () => {
-      window.removeEventListener('athlete_workout_completed', handleWorkoutCompleted);
-      window.removeEventListener('athlete_workout_skipped', handleWorkoutCompleted);
-    };
-  }, [fetchPastSessions, initialSessions, pastSessions.length]);
-
-  // ─── RAGGRUPPAMENTO GERARCHICO: SCHEDA -> SETTIMANA -> SESSIONI ───
-  const { activeGroup, archivedGroups } = useMemo(() => {
-    const cleanedActiveTitle = cleanWorkoutTitle(activeWorkoutTitle);
-    const groupsMap = new Map<
-      string,
-      {
-        groupKey: string;
-        workoutTitle: string;
-        isActiveWorkout: boolean;
-        latestDate: string;
-        weeksMap: Map<number, PastSession[]>;
-      }
-    >();
-
-    pastSessions.forEach((s) => {
-      const normalizedTitle = s.workoutTitle.toLowerCase();
-      const isWithinCurrentCycle = isSessionWithinAssignmentCycle(
-        { end_time: s.date },
-        activeAssignedDate
-      );
-      const isMatchActive =
-        isWithinCurrentCycle &&
-        ((activeWorkoutId && s.workoutId === activeWorkoutId) ||
-          (cleanedActiveTitle &&
-            normalizedTitle === cleanedActiveTitle.toLowerCase()));
-
-      const groupKey = isMatchActive ? '__ACTIVE__' : `${normalizedTitle}__archived`;
-      const displayTitle = isMatchActive ? cleanedActiveTitle : s.workoutTitle;
-
-      if (!groupsMap.has(groupKey)) {
-        groupsMap.set(groupKey, {
-          groupKey,
-          workoutTitle: displayTitle,
-          isActiveWorkout: Boolean(isMatchActive),
-          latestDate: s.date,
-          weeksMap: new Map<number, PastSession[]>(),
-        });
-      }
-
-      const grp = groupsMap.get(groupKey)!;
-      if (s.date > grp.latestDate) grp.latestDate = s.date;
-
-      const wNum = s.weekNumber || 1;
-      if (!grp.weeksMap.has(wNum)) {
-        grp.weeksMap.set(wNum, []);
-      }
-      grp.weeksMap.get(wNum)!.push(s);
-    });
-
-    const allGroups: WorkoutGroupBucket[] = Array.from(groupsMap.values()).map((g) => {
-      const weeks: WorkoutWeekBucket[] = Array.from(g.weeksMap.entries())
-        .sort((a, b) => b[0] - a[0]) // Settimana più recente in alto
-        .map(([weekNumber, sessions]) => ({
-          weekNumber,
-          sessions,
-        }));
-
-      const totalSessions = weeks.reduce((acc, w) => acc + w.sessions.length, 0);
-
-      return {
-        groupKey: g.groupKey,
-        workoutTitle: g.workoutTitle,
-        isActiveWorkout: g.isActiveWorkout,
-        totalSessions,
-        latestDate: g.latestDate,
-        weeks,
-      };
-    });
-
-    // Se l'atleta non ha un activeWorkoutId impostato (nessuna scheda attiva),
-    // promuovi il gruppo più recente; altrimenti se ha una nuova scheda attiva con 0 sessioni svolte,
-    // le vecchie schede restano ordinatamente in Archivio Schede Precedenti!
-    let resolvedActive = allGroups.find((g) => g.isActiveWorkout) || null;
-    let resolvedArchived = allGroups.filter((g) => !g.isActiveWorkout);
-
-    if (!resolvedActive && !activeWorkoutId && allGroups.length > 0) {
-      resolvedActive = allGroups[0];
-      resolvedArchived = allGroups.slice(1);
-    }
-
-    return {
-      activeGroup: resolvedActive,
-      archivedGroups: resolvedArchived,
-    };
-  }, [pastSessions, activeWorkoutId, activeWorkoutTitle, activeAssignedDate]);
-
-  // Apri automaticamente la settimana più recente della scheda attiva (o apri l'archivio se la nuova scheda non ha ancora sedute)
-  useEffect(() => {
-    if (activeGroup && activeGroup.weeks.length > 0) {
-      const latestWeek = activeGroup.weeks[0].weekNumber;
-      const defaultKey = `${activeGroup.groupKey}_w_${latestWeek}`;
-      setOpenWeekKeys((prev) => {
-        if (Object.keys(prev).length > 0) return prev;
-        return { [defaultKey]: true };
-      });
-    } else if (!activeGroup && archivedGroups.length > 0) {
-      setIsArchiveOpen(true);
-    }
-  }, [activeGroup, archivedGroups.length]);
-
-  const toggleWeekOpen = (weekKey: string) => {
-    setOpenWeekKeys((prev) => ({
-      ...prev,
-      [weekKey]: !prev[weekKey],
-    }));
-  };
-
-  const toggleArchiveWorkoutOpen = (groupKey: string, firstWeekNumber?: number) => {
-    setOpenArchiveWorkoutKeys((prev) => {
-      const nextState = !prev[groupKey];
-      if (nextState && typeof firstWeekNumber === 'number') {
-        const wKey = `${groupKey}_w_${firstWeekNumber}`;
-        setOpenWeekKeys((wPrev) => ({ ...wPrev, [wKey]: true }));
-      }
-      return { ...prev, [groupKey]: nextState };
-    });
-  };
-
-  const renderSessionCard = (session: PastSession) => {
-    const isExpanded = expandedSessionId === session.id;
-
-    return (
-      <div
-        key={session.id}
-        className="p-3.5 sm:p-4 rounded-2xl bg-[var(--color-panel)] border border-[var(--color-border)] transition-all space-y-3 hover:border-[var(--color-primary)]/40 shadow-2xs"
-      >
-        <div
-          onClick={() => handleToggleExpand(session.id)}
-          className="flex items-center justify-between gap-3 cursor-pointer select-none"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-500 shrink-0">
-              <CheckCircle2 className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h5 className="text-sm sm:text-base font-black text-[var(--color-text)] truncate">
-                {session.dayName}
-              </h5>
-              <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--color-text-muted)] font-medium mt-0.5">
-                <span className="inline-flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5 opacity-75" />
-                  {new Date(session.date).toLocaleDateString('it-IT', {
-                    day: '2-digit',
-                    month: 'short',
-                    year: 'numeric',
-                  })}
-                </span>
-                {session.durationMinutes !== null && (
-                  <>
-                    <span className="opacity-50">•</span>
-                    <span className="inline-flex items-center gap-1 text-[var(--color-primary)] font-bold">
-                      <Clock className="w-3.5 h-3.5" />
-                      {session.durationMinutes} min
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {session.rpe > 0 && (
-              <span className="text-[11px] font-black px-2.5 py-1 rounded-xl bg-[var(--color-surface-strong)] border border-[var(--color-border)] text-[var(--color-text)]">
-                RPE {session.rpe}/10
-              </span>
-            )}
-            <div className="w-8 h-8 rounded-xl bg-[var(--color-surface-strong)] border border-[var(--color-border)] flex items-center justify-center text-[var(--color-primary)]">
-              {isExpanded ? (
-                <ChevronUp className="w-4 h-4" />
-              ) : (
-                <ChevronDown className="w-4 h-4" />
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Dettaglio Esercizi, Carichi e Serie (Lazy-Loaded) */}
-        {isExpanded && (
-          <div className="pt-3 border-t border-[var(--color-border)] space-y-2.5 animate-in fade-in duration-150">
-            {session.notes && (
-              <div className="p-2.5 rounded-xl bg-[var(--color-surface-strong)] border border-[var(--color-border)] text-xs text-[var(--color-text)]">
-                <strong className="text-[var(--color-primary)]">Note Allenamento:</strong> &ldquo;{session.notes}&rdquo;
-              </div>
-            )}
-
-            {loadingLogsId === session.id ? (
-              <div className="py-4 text-center text-[var(--color-text-muted)] text-xs flex items-center justify-center gap-2 font-medium">
-                <div className="w-4 h-4 border-2 border-[var(--color-primary)] border-t-transparent rounded-full animate-spin" />
-                <span>Caricamento carichi e serie...</span>
-              </div>
-            ) : (sessionLogsMap[session.id] || []).length === 0 ? (
-              <p className="text-xs text-[var(--color-text-muted)] italic py-1.5">
-                {session.status === 'skipped'
-                  ? `Sessione saltata: ${session.skipReason || 'Motivi personali'}`
-                  : 'Nessun dettaglio di carico registrato per questa seduta.'}
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                {(sessionLogsMap[session.id] || []).map((ex, i) => (
-                  <div
-                    key={i}
-                    className="p-3 rounded-xl bg-[var(--color-surface-strong)] border border-[var(--color-border)] space-y-2"
-                  >
-                    <span className="text-xs sm:text-sm font-black text-[var(--color-text)] block">
-                      {ex.name}
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {ex.sets.map((set, setIdx) => (
-                        <span
-                          key={setIdx}
-                          className="text-[11px] font-bold px-2 py-1 rounded-lg bg-[var(--color-panel)] border border-[var(--color-border)] text-[var(--color-text)]"
-                        >
-                          S{set.setNumber}:{' '}
-                          <strong className="text-[var(--color-primary)] font-black">
-                            {set.reps}
-                          </strong>{' '}
-                          × <strong className="font-black">{set.weightKg}kg</strong>
-                        </span>
-                      ))}
-                    </div>
-                    {ex.notes && (
-                      <div className="p-2 rounded-lg bg-[var(--color-primary)]/10 border border-[var(--color-primary)]/25 text-[11px] text-[var(--color-text)] font-medium leading-relaxed">
-                        💬 <strong className="font-bold text-[var(--color-primary)]">Feedback:</strong>{' '}
-                        {ex.notes}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const renderWeeksAccordion = (group: WorkoutGroupBucket) => {
-    return (
-      <div className="space-y-2">
-        {group.weeks.map((weekBucket) => {
-          const weekKey = `${group.groupKey}_w_${weekBucket.weekNumber}`;
-          const isWeekOpen = Boolean(openWeekKeys[weekKey]);
-
-          return (
-            <div
-              key={weekKey}
-              className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface-strong)]/60 overflow-hidden transition-all"
-            >
-              <button
-                type="button"
-                onClick={() => toggleWeekOpen(weekKey)}
-                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--color-surface-strong)] transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="px-2.5 py-1 rounded-lg bg-[var(--color-primary)]/15 text-[var(--color-primary)] border border-[var(--color-primary)]/35 text-xs font-black">
-                    Settimana {weekBucket.weekNumber}
-                  </span>
-                  <span className="text-xs font-bold text-[var(--color-text-muted)]">
-                    {weekBucket.sessions.length}{' '}
-                    {weekBucket.sessions.length === 1 ? 'seduta svolta' : 'sedute svolte'}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0 text-xs font-bold text-[var(--color-text-muted)]">
-                  <span className="hidden sm:inline">
-                    {isWeekOpen ? 'Chiudi' : 'Vedi sedute'}
-                  </span>
-                  {isWeekOpen ? (
-                    <ChevronUp className="w-4 h-4 text-[var(--color-primary)]" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-[var(--color-primary)]" />
-                  )}
-                </div>
-              </button>
-
-              {isWeekOpen && (
-                <div className="p-3 pt-1 space-y-2 border-t border-[var(--color-border)]/60 animate-in fade-in duration-150">
-                  {weekBucket.sessions.map((s) => renderSessionCard(s))}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    );
   };
 
   if (pastSessions.length === 0 && !loadingSessions) {
@@ -739,179 +648,451 @@ export const AthleteWorkoutHistory: React.FC<AthleteWorkoutHistoryProps> = ({
   }
 
   return (
-    <div className="p-4 sm:p-6 rounded-3xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] shadow-md space-y-4 transition-all">
-      {/* Header Sezione Cliccabile */}
+    <div className="p-4 sm:p-5 rounded-2xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] shadow-sm space-y-4 transition-all">
+      {/* Header Cliccabile */}
       <div
         onClick={() => setIsHistoryOpen((prev) => !prev)}
         className="flex items-center justify-between gap-3 cursor-pointer select-none group"
       >
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-[var(--color-primary)]/15 border border-[var(--color-primary)]/30 flex items-center justify-center text-[var(--color-primary)] shrink-0 shadow-sm group-hover:scale-105 transition-transform">
-            <Activity className="w-6 h-6" />
+          <div className="w-10 h-10 rounded-xl bg-[var(--color-primary)]/15 border border-[var(--color-primary)]/30 flex items-center justify-center text-[var(--color-primary)] shrink-0">
+            <Activity className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <h3 className="text-base sm:text-lg font-black text-[var(--color-text)] group-hover:text-[var(--color-primary)] transition-colors">
-              Storico Allenamenti Svolti
+            <h3 className="text-sm sm:text-base font-black text-[var(--color-text)] group-hover:text-[var(--color-primary)] transition-colors">
+              Storico Allenamenti & Carichi
             </h3>
+            <p className="text-[11px] text-[var(--color-text-muted)]">
+              {pastSessions.length}{' '}
+              {pastSessions.length === 1 ? 'seduta registrata' : 'sedute registrate'}
+            </p>
           </div>
         </div>
 
-        {/* Pulsante Tendina */}
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             setIsHistoryOpen((prev) => !prev);
           }}
-          className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-black flex items-center gap-1.5 transition-all shadow-2xs shrink-0 cursor-pointer active:scale-95 ${
+          className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 cursor-pointer ${
             isHistoryOpen
-              ? 'bg-[var(--color-primary)]/20 text-[var(--color-primary)] border-[var(--color-primary)]/40'
+              ? 'bg-[var(--color-primary)]/15 text-amber-700 dark:text-[var(--color-primary)] border-[var(--color-primary)]/40'
               : 'bg-[var(--color-surface-strong)] hover:bg-[var(--color-surface)] text-[var(--color-text)] border-[var(--color-border)]'
           }`}
         >
           <span>{isHistoryOpen ? 'Chiudi' : 'Apri'}</span>
           {isHistoryOpen ? (
-            <ChevronUp className="w-4 h-4 text-[var(--color-primary)]" />
+            <ChevronUp className="w-4 h-4" />
           ) : (
-            <ChevronDown className="w-4 h-4 text-[var(--color-primary)]" />
+            <ChevronDown className="w-4 h-4" />
           )}
         </button>
       </div>
 
-      {/* Anteprima Compatta quando la tendina è chiusa */}
+      {/* Anteprima compatta quando chiuso */}
       {!isHistoryOpen && pastSessions.length > 0 && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-[var(--color-border)] text-xs">
-          <div className="flex items-center gap-2 text-[var(--color-text-muted)] flex-wrap min-w-0">
-            <span className="font-black text-[var(--color-text)]">Ultima seduta:</span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[var(--color-surface-strong)] border border-[var(--color-border)] font-bold text-[var(--color-text)] truncate max-w-full">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[var(--color-border)] text-xs">
+          <div className="flex items-center gap-2 text-[var(--color-text-muted)] min-w-0">
+            <span className="font-bold text-[var(--color-text)] shrink-0">Ultima:</span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--color-surface-strong)] border border-[var(--color-border)] font-semibold text-[var(--color-text)] truncate">
               <Dumbbell className="w-3.5 h-3.5 text-[var(--color-primary)] shrink-0" />
-              <span className="truncate">
-                Sett. {pastSessions[0].weekNumber} • {pastSessions[0].dayName}
-              </span>
-              <span className="opacity-50">•</span>
+              <span className="truncate">{pastSessions[0].dayName}</span>
+              <span className="opacity-40">·</span>
               <span className="text-[var(--color-text-muted)] shrink-0">
-                {new Date(pastSessions[0].date).toLocaleDateString('it-IT')}
+                {formatDateShort(pastSessions[0].date)}
               </span>
             </span>
           </div>
 
           <button
             type="button"
-            onClick={() => setIsHistoryOpen(true)}
-            className="text-xs font-black text-[var(--color-primary)] hover:underline flex items-center gap-1 cursor-pointer self-start sm:self-auto shrink-0"
+            onClick={() => {
+              setViewMode('exercises');
+              setIsHistoryOpen(true);
+            }}
+            className="text-xs font-bold text-amber-700 dark:text-[var(--color-primary)] hover:underline cursor-pointer shrink-0"
           >
-            <span>Sfoglia per settimana</span>
-            <ChevronDown className="w-3.5 h-3.5" />
+            Cerca esercizio →
           </button>
         </div>
       )}
 
-      {/* Contenuto Espanso Raggruppato per Scheda -> Settimana */}
+      {/* Contenuto Espanso a 2 Tab: Per Seduta / Per Esercizio */}
       {isHistoryOpen && (
-        <div className="space-y-4 pt-3 border-t border-[var(--color-border)] animate-in fade-in duration-200">
+        <div className="space-y-3.5 pt-3 border-t border-[var(--color-border)] animate-in fade-in duration-200">
+          {/* Switcher pulito */}
+          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--color-surface-strong)] border border-[var(--color-border)]">
+            <button
+              type="button"
+              onClick={() => setViewMode('sessions')}
+              className={`py-2 px-3 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                viewMode === 'sessions'
+                  ? 'bg-amber-400 text-zinc-950 shadow-sm'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5 shrink-0" />
+              <span>Per Seduta</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('exercises')}
+              className={`py-2 px-3 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                viewMode === 'exercises'
+                  ? 'bg-amber-400 text-zinc-950 shadow-sm'
+                  : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5 shrink-0" />
+              <span>Per Esercizio</span>
+            </button>
+          </div>
+
           {loadingSessions ? (
             <div className="py-8 text-center text-[var(--color-text-muted)] text-xs flex flex-col items-center gap-2">
-              <div className="w-6 h-6 border-2 border-[var(--color-primary)] border-t-transparent rounded-full animate-spin" />
-              <span>Caricamento storico...</span>
+              <div className="w-5 h-5 border-2 border-[var(--color-primary)] border-t-transparent rounded-full animate-spin" />
+              <span>Caricamento storico…</span>
             </div>
-          ) : (
-            <>
-              {/* 1. SCHEDA ATTIVA DIVISA PER SETTIMANE */}
-              {activeGroup && (
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between px-1">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Layers className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
-                      <h4 className="text-xs sm:text-sm font-black uppercase tracking-wider text-[var(--color-text)] truncate">
-                        {activeGroup.workoutTitle}
-                      </h4>
-                    </div>
-                    <span className="text-[11px] font-bold text-[var(--color-text-muted)] shrink-0">
-                      {activeGroup.weeks.length}{' '}
-                      {activeGroup.weeks.length === 1 ? 'settimana' : 'settimane'}
-                    </span>
-                  </div>
-
-                  {renderWeeksAccordion(activeGroup)}
-                </div>
-              )}
-
-              {/* 2. ARCHIVIO SCHEDE PRECEDENTI (CHIUDIBILE) */}
-              {archivedGroups.length > 0 && (
-                <div className="pt-2 border-t border-[var(--color-border)]">
+          ) : viewMode === 'sessions' ? (
+            /* ─── TAB 1: LISTA PIATTA PER SEDUTA (1 TAP) ─── */
+            <div className="space-y-2.5">
+              {hasBothScopes && (
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setIsArchiveOpen((prev) => !prev)}
-                    className="w-full px-4 py-3 rounded-2xl bg-[var(--color-surface-strong)] hover:bg-[var(--color-surface)] border border-[var(--color-border)] flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                    onClick={() => {
+                      setSessionScope('all');
+                      setVisibleSessionsCount(INITIAL_VISIBLE_SESSIONS);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      sessionScope === 'all'
+                        ? 'bg-[var(--color-panel)] border-amber-400/60 text-[var(--color-text)]'
+                        : 'bg-transparent border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                    }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <FolderArchive className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
-                      <span className="text-xs sm:text-sm font-black text-[var(--color-text)] truncate">
-                        Archivio Schede Precedenti
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-[var(--color-panel)] border border-[var(--color-border)] text-[10px] font-black text-[var(--color-text-muted)] shrink-0">
-                        {archivedGroups.length}{' '}
-                        {archivedGroups.length === 1 ? 'scheda' : 'schede'}
-                      </span>
-                    </div>
-                    {isArchiveOpen ? (
-                      <ChevronUp className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
-                    ) : (
-                      <ChevronDown className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
-                    )}
+                    Tutte ({pastSessions.length})
                   </button>
-
-                  {isArchiveOpen && (
-                    <div className="mt-2.5 space-y-2.5 pl-1 sm:pl-2 animate-in fade-in duration-150">
-                      {archivedGroups.map((archGroup) => {
-                        const isArchWorkoutOpen = Boolean(
-                          openArchiveWorkoutKeys[archGroup.groupKey]
-                        );
-                        return (
-                          <div
-                            key={archGroup.groupKey}
-                            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-panel)] overflow-hidden"
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                toggleArchiveWorkoutOpen(
-                                  archGroup.groupKey,
-                                  archGroup.weeks[0]?.weekNumber
-                                )
-                              }
-                              className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--color-surface-strong)]/60 transition-colors cursor-pointer"
-                            >
-                              <div className="min-w-0">
-                                <h5 className="text-xs sm:text-sm font-black text-[var(--color-text)] truncate">
-                                  {archGroup.workoutTitle}
-                                </h5>
-                                <p className="text-[11px] text-[var(--color-text-muted)] font-medium mt-0.5">
-                                  {archGroup.totalSessions} sedute registrate •{' '}
-                                  {archGroup.weeks.length}{' '}
-                                  {archGroup.weeks.length === 1 ? 'settimana' : 'settimane'}
-                                </p>
-                              </div>
-                              {isArchWorkoutOpen ? (
-                                <ChevronUp className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
-                              ) : (
-                                <ChevronDown className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
-                              )}
-                            </button>
-
-                            {isArchWorkoutOpen && (
-                              <div className="p-3 pt-1 border-t border-[var(--color-border)]/60">
-                                {renderWeeksAccordion(archGroup)}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSessionScope('active');
+                      setVisibleSessionsCount(INITIAL_VISIBLE_SESSIONS);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      sessionScope === 'active'
+                        ? 'bg-[var(--color-panel)] border-amber-400/60 text-[var(--color-text)]'
+                        : 'bg-transparent border-[var(--color-border)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+                    }`}
+                  >
+                    Scheda attuale ({activeSessions.length})
+                  </button>
                 </div>
               )}
-            </>
+
+              <div className="space-y-2">
+                {visibleSessions.map((session) => {
+                  const isExpanded = expandedSessionId === session.id;
+                  const isSkipped = session.status === 'skipped';
+
+                  return (
+                    <div
+                      key={session.id}
+                      className="rounded-xl bg-[var(--color-surface-strong)]/60 border border-[var(--color-border)] overflow-hidden transition-colors hover:border-amber-400/40"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSession(session.id)}
+                        className="w-full p-3 flex items-center justify-between gap-3 text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
+                              isSkipped
+                                ? 'bg-rose-500/10 border-rose-500/30 text-rose-500'
+                                : 'bg-amber-400/10 border-amber-400/30 text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            {isSkipped ? (
+                              <AlertCircle className="w-4 h-4" />
+                            ) : (
+                              <CheckCircle2 className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs sm:text-sm font-black text-[var(--color-text)] truncate">
+                                {session.dayName}
+                              </span>
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--color-panel)] border border-[var(--color-border)] text-[var(--color-text-muted)]">
+                                Sett. {session.weekNumber}
+                              </span>
+                              {isSkipped && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400">
+                                  Saltata
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 flex-wrap text-[11px] text-[var(--color-text-muted)] mt-0.5">
+                              <span>{formatDateShort(session.date)}</span>
+                              {session.durationMinutes !== null && (
+                                <>
+                                  <span className="opacity-40">·</span>
+                                  <span className="inline-flex items-center gap-0.5 font-semibold">
+                                    <Clock className="w-3 h-3" />
+                                    {session.durationMinutes} min
+                                  </span>
+                                </>
+                              )}
+                              {sessionScope === 'all' && hasBothScopes && (
+                                <>
+                                  <span className="opacity-40">·</span>
+                                  <span className="truncate max-w-[160px]">{session.workoutTitle}</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {session.rpe > 0 && !isSkipped && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[var(--color-panel)] border border-[var(--color-border)] text-[var(--color-text)]">
+                              RPE {session.rpe}
+                            </span>
+                          )}
+                          {isExpanded ? (
+                            <ChevronUp className="w-4 h-4 text-[var(--color-primary)]" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-[var(--color-text-muted)]" />
+                          )}
+                        </div>
+                      </button>
+
+                      {isExpanded && (
+                        <div className="px-3 pb-3 pt-2 border-t border-[var(--color-border)] space-y-2 bg-[var(--color-panel)]">
+                          {session.notes && (
+                            <p className="text-[11px] text-[var(--color-text-muted)] italic">
+                              &ldquo;{session.notes}&rdquo;
+                            </p>
+                          )}
+
+                          {loadingLogsId === session.id ? (
+                            <div className="py-3 text-center text-[var(--color-text-muted)] text-xs flex items-center justify-center gap-2">
+                              <div className="w-4 h-4 border-2 border-[var(--color-primary)] border-t-transparent rounded-full animate-spin" />
+                              <span>Caricamento carichi…</span>
+                            </div>
+                          ) : (sessionLogsMap[session.id] || []).length === 0 ? (
+                            <p className="text-xs text-[var(--color-text-muted)] italic py-1">
+                              {isSkipped
+                                ? `Sessione saltata: ${session.skipReason || 'Motivi personali'}`
+                                : 'Nessun carico registrato per questa seduta.'}
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {(sessionLogsMap[session.id] || []).map((ex, idx) => (
+                                <div
+                                  key={`${ex.name}-${idx}`}
+                                  className="p-2.5 rounded-lg bg-[var(--color-surface-strong)] border border-[var(--color-border)] space-y-1.5"
+                                >
+                                  <span className="text-xs font-bold text-[var(--color-text)] block">
+                                    {ex.name}
+                                  </span>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {ex.sets.map((set, setIdx) => (
+                                      <span
+                                        key={setIdx}
+                                        className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-[var(--color-panel)] border border-[var(--color-border)] text-[var(--color-text)]"
+                                      >
+                                        {formatWeight(set.weightKg)}kg × {set.reps}
+                                      </span>
+                                    ))}
+                                  </div>
+                                  {ex.notes && (
+                                    <p className="text-[11px] text-[var(--color-text-muted)]">
+                                      Note: {ex.notes}
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {filteredSessions.length > visibleSessionsCount && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleSessionsCount((c) => c + 10)}
+                  className="w-full py-2 rounded-xl bg-[var(--color-surface-strong)] hover:bg-[var(--color-surface)] border border-[var(--color-border)] text-xs font-bold text-[var(--color-text)] transition-colors cursor-pointer"
+                >
+                  Mostra altre ({filteredSessions.length - visibleSessionsCount})
+                </button>
+              )}
+            </div>
+          ) : (
+            /* ─── TAB 2: CERCA E CONFRONTA PER ESERCIZIO ─── */
+            <div className="space-y-2.5">
+              <div className="relative">
+                <Search className="w-4 h-4 text-[var(--color-text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={exerciseSearch}
+                  onChange={(e) => setExerciseSearch(e.target.value)}
+                  placeholder="Cerca esercizio (es. Panca, Squat, Rematore)…"
+                  className="w-full pl-9 pr-8 py-2 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] text-xs text-[var(--color-text)] placeholder-[var(--color-text-muted)] focus:outline-none focus:border-amber-400"
+                />
+                {exerciseSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setExerciseSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)] hover:text-[var(--color-text)] cursor-pointer"
+                    aria-label="Cancella ricerca"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {loadingExerciseHistory ? (
+                <div className="py-8 text-center text-[var(--color-text-muted)] text-xs flex flex-col items-center gap-2">
+                  <div className="w-5 h-5 border-2 border-[var(--color-primary)] border-t-transparent rounded-full animate-spin" />
+                  <span>Raccolta carichi per esercizio…</span>
+                </div>
+              ) : filteredExercises.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[var(--color-text-muted)]">
+                  {exerciseSearch.trim()
+                    ? 'Nessun esercizio trovato con questo nome.'
+                    : 'Nessun carico registrato nelle sedute recenti.'}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {filteredExercises.map((ex) => {
+                    const isExpanded = expandedExerciseKey === ex.key;
+
+                    return (
+                      <div
+                        key={ex.key}
+                        className="rounded-xl bg-[var(--color-surface-strong)]/60 border border-[var(--color-border)] overflow-hidden transition-colors hover:border-amber-400/40"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedExerciseKey((prev) => (prev === ex.key ? null : ex.key))
+                          }
+                          className="w-full p-3 flex items-center justify-between gap-3 text-left cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <span className="text-xs sm:text-sm font-black text-[var(--color-text)] block truncate">
+                              {ex.name}
+                            </span>
+                            <div className="flex items-center gap-2 text-[11px] text-[var(--color-text-muted)] mt-0.5 flex-wrap">
+                              <span>
+                                {ex.sessions.length}{' '}
+                                {ex.sessions.length === 1 ? 'seduta' : 'sedute'}
+                              </span>
+                              <span className="opacity-40">·</span>
+                              <span>Max {formatWeight(ex.bestWeightKg)} kg</span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="text-right">
+                              <span className="text-xs sm:text-sm font-mono font-black text-amber-700 dark:text-amber-400 block leading-tight">
+                                {formatWeight(ex.latestTopWeightKg)} kg
+                              </span>
+                              {ex.deltaVsPrevKg !== null && (
+                                <span
+                                  className={`text-[10px] font-bold inline-flex items-center gap-0.5 ${
+                                    ex.deltaVsPrevKg > 0
+                                      ? 'text-amber-700 dark:text-amber-400'
+                                      : ex.deltaVsPrevKg < 0
+                                      ? 'text-rose-600 dark:text-rose-400'
+                                      : 'text-[var(--color-text-muted)]'
+                                  }`}
+                                >
+                                  {ex.deltaVsPrevKg > 0 ? (
+                                    <TrendingUp className="w-3 h-3" />
+                                  ) : ex.deltaVsPrevKg < 0 ? (
+                                    <TrendingDown className="w-3 h-3" />
+                                  ) : (
+                                    <Minus className="w-3 h-3" />
+                                  )}
+                                  {ex.deltaVsPrevKg > 0 ? '+' : ''}
+                                  {formatWeight(ex.deltaVsPrevKg)} kg
+                                </span>
+                              )}
+                            </div>
+                            {isExpanded ? (
+                              <ChevronUp className="w-4 h-4 text-[var(--color-primary)]" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-[var(--color-text-muted)]" />
+                            )}
+                          </div>
+                        </button>
+
+                        {isExpanded && (
+                          <div className="px-3 pb-3 pt-2 border-t border-[var(--color-border)] bg-[var(--color-panel)] space-y-2">
+                            {ex.sessions.map((entry, idx) => {
+                              const prevEntry = ex.sessions[idx + 1];
+                              const stepDelta = prevEntry
+                                ? Number((entry.topWeightKg - prevEntry.topWeightKg).toFixed(1))
+                                : null;
+
+                              return (
+                                <div
+                                  key={entry.sessionId}
+                                  className="p-2.5 rounded-lg bg-[var(--color-surface-strong)] border border-[var(--color-border)] space-y-1.5"
+                                >
+                                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                                    <span className="font-bold text-[var(--color-text)]">
+                                      {formatDateShort(entry.date)}
+                                      <span className="font-medium text-[var(--color-text-muted)]">
+                                        {' '}· Sett. {entry.weekNumber}
+                                      </span>
+                                    </span>
+                                    <div className="flex items-center gap-1.5 shrink-0 font-mono font-bold">
+                                      <span className="text-[var(--color-text)]">
+                                        Max {formatWeight(entry.topWeightKg)} kg
+                                      </span>
+                                      {stepDelta !== null && stepDelta !== 0 && (
+                                        <span
+                                          className={
+                                            stepDelta > 0
+                                              ? 'text-amber-700 dark:text-amber-400'
+                                              : 'text-rose-600 dark:text-rose-400'
+                                          }
+                                        >
+                                          ({stepDelta > 0 ? '+' : ''}
+                                          {formatWeight(stepDelta)})
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {entry.sets.map((set, setIdx) => (
+                                      <span
+                                        key={setIdx}
+                                        className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-[var(--color-panel)] border border-[var(--color-border)] text-[var(--color-text)]"
+                                      >
+                                        {formatWeight(set.weightKg)}kg × {set.reps}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}

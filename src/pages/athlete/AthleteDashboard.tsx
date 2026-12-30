@@ -59,6 +59,8 @@ import { Layers, Repeat } from 'lucide-react';
 
 interface AthleteDashboardProps {
   onStartWorkout: (workout: WorkoutTemplate, exercises: WorkoutExercise[], targetAthleteId?: string, targetWeekNumber?: number, targetDayName?: string) => void;
+  previewAthleteId?: string;
+  isReadOnlyPreview?: boolean;
 }
 
 // ─── COMPONENTE GIORNI DI ALLENAMENTO PULITO & LINEARE ─────────────────────────
@@ -473,25 +475,25 @@ const WorkoutDayList: React.FC<WorkoutDayListProps> = ({
                         const gInfo = previewGroupInfos[idx];
                         const isGrouped = Boolean(gInfo?.isGrouped);
                         const isSuperset = gInfo?.groupType === 'superset';
-                        const pairedNames = isGrouped
-                          ? resolvedDayExercises
-                              .filter((_, otherIdx) => otherIdx !== idx && previewGroupInfos[otherIdx]?.groupTag === gInfo.groupTag)
-                              .map((e) => e.name)
-                              .join(' + ')
-                          : '';
                         return (
                           <React.Fragment key={ex.id || idx}>
                             {isGrouped && gInfo.isFirstInGroup && (
                               <div
-                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[10px] font-black uppercase tracking-wider mt-1.5 ${
+                                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[10px] font-black uppercase tracking-wider mt-2 ${
                                   isSuperset
-                                    ? 'bg-purple-500/20 border-purple-500/50 text-purple-200'
-                                    : 'bg-cyan-500/20 border-cyan-500/50 text-cyan-200'
+                                    ? 'bg-amber-400/10 border-amber-400/40 text-amber-500 dark:text-amber-300'
+                                    : 'bg-[var(--color-surface-strong)] border-[var(--color-border)] text-[var(--color-text-muted)]'
                                 }`}
                               >
-                                {isSuperset ? <Layers className="w-3.5 h-3.5 text-purple-300" /> : <Repeat className="w-3.5 h-3.5 text-cyan-300" />}
+                                {isSuperset ? (
+                                  <Layers className="w-3 h-3 shrink-0" />
+                                ) : (
+                                  <Repeat className="w-3 h-3 shrink-0" />
+                                )}
                                 <span>
-                                  {isSuperset ? `⚡ JUMP SERIE / SUPER SERIE (${gInfo.baseLetter}1 + ${gInfo.baseLetter}2)` : `🔄 CIRCUITO ${gInfo.baseLetter}`} • Alterna con {pairedNames}
+                                  {isSuperset
+                                    ? `Super Serie · ${gInfo.baseLetter}1 + ${gInfo.baseLetter}2`
+                                    : `Circuito ${gInfo.baseLetter}`}
                                 </span>
                               </div>
                             )}
@@ -499,8 +501,8 @@ const WorkoutDayList: React.FC<WorkoutDayListProps> = ({
                               className={`px-3 py-2 rounded-xl bg-[var(--color-panel)] border flex items-center justify-between gap-3 text-xs shadow-2xs ${
                                 isGrouped
                                   ? isSuperset
-                                    ? 'border-purple-500/50 border-l-4 border-l-purple-500 bg-purple-500/[0.06]'
-                                    : 'border-cyan-500/50 border-l-4 border-l-cyan-500 bg-cyan-500/[0.06]'
+                                    ? 'border-[var(--color-border)] border-l-2 border-l-amber-400'
+                                    : 'border-[var(--color-border)] border-l-2 border-l-zinc-400'
                                   : 'border-[var(--color-border)]'
                               }`}
                             >
@@ -509,20 +511,15 @@ const WorkoutDayList: React.FC<WorkoutDayListProps> = ({
                                   className={`min-w-[24px] h-5 px-1.5 rounded-md font-mono font-black text-[10px] flex items-center justify-center shrink-0 border ${
                                     isGrouped
                                       ? isSuperset
-                                        ? 'bg-purple-500/25 text-purple-200 border-purple-400/60'
-                                        : 'bg-cyan-500/25 text-cyan-200 border-cyan-400/60'
+                                        ? 'bg-amber-400/15 text-amber-500 dark:text-amber-300 border-amber-400/40'
+                                        : 'bg-[var(--color-surface-strong)] text-[var(--color-text)] border-[var(--color-border)]'
                                       : 'bg-[var(--color-primary)]/15 text-[var(--color-primary)] border-[var(--color-primary)]/30'
                                   }`}
                                 >
                                   {isGrouped ? gInfo.label : idx + 1}
                                 </span>
-                                <div className="min-w-0">
-                                  <div className="font-bold text-[var(--color-text)] truncate">{ex.name}</div>
-                                  {isGrouped && pairedNames && (
-                                    <div className="text-[10px] font-bold text-purple-300 truncate">
-                                      ⚡ In Jump Serie con: {pairedNames}
-                                    </div>
-                                  )}
+                                <div className="font-bold text-[var(--color-text)] truncate min-w-0">
+                                  {ex.name}
                                 </div>
                               </div>
                               <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
@@ -584,25 +581,52 @@ const WorkoutDaysSkeleton: React.FC = () => (
 );
 
 // ─── DASHBOARD PRINCIPALE HOME OPERATIVA ATLETA ─────────────────────────────
-export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({ onStartWorkout }) => {
-  const { myAssignedWorkouts, getExercisesForWorkout, loading } = useWorkouts();
-  const { showSuccess, showError } = useToast();
+export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
+  onStartWorkout,
+  previewAthleteId,
+  isReadOnlyPreview = false,
+}) => {
+  const {
+    myAssignedWorkouts: ownAssignedWorkouts,
+    allAssignedWorkouts,
+    getExercisesForWorkout,
+    loading,
+  } = useWorkouts();
+  const { showSuccess, showError, showWarning } = useToast();
   const { user } = useAuth();
   const { athletes } = useAthletes();
 
+  const isPreview = Boolean(isReadOnlyPreview && previewAthleteId && user && user.role !== 'athlete');
+
   const currentAthlete = useMemo(() => {
     if (!user) return null;
+    if (isPreview && previewAthleteId) {
+      return athletes.find((a) => a.id === previewAthleteId) || null;
+    }
     return athletes.find(
       (a) =>
         (a.email && a.email.toLowerCase() === user.email?.toLowerCase()) ||
         (user.id && a.auth_user_id === user.id)
     );
-  }, [athletes, user]);
+  }, [athletes, user, isPreview, previewAthleteId]);
 
-  const athleteId = user?.athleteId || currentAthlete?.id || (user?.role === 'athlete' ? user?.id : null) || 'ath-local';
+  const myAssignedWorkouts = useMemo(() => {
+    if (isPreview && previewAthleteId) {
+      return allAssignedWorkouts.filter((aw) => aw.athlete_id === previewAthleteId && aw.is_active);
+    }
+    return ownAssignedWorkouts;
+  }, [isPreview, previewAthleteId, allAssignedWorkouts, ownAssignedWorkouts]);
+
+  const athleteId = isPreview
+    ? currentAthlete?.id || previewAthleteId || 'ath-local'
+    : user?.athleteId || currentAthlete?.id || (user?.role === 'athlete' ? user?.id : null) || 'ath-local';
+
   const athleteFirstName = useMemo(() => {
-    if (user?.name && user.name.trim().length > 0) {
-      const parts = user.name.trim().split(' ');
+    const sourceName = isPreview
+      ? currentAthlete?.firstName || currentAthlete?.fullName || ''
+      : user?.name || '';
+    if (sourceName.trim().length > 0) {
+      const parts = sourceName.trim().split(' ');
       const rawFirst = parts[0];
       const alphaOnly = rawFirst.replace(/[0-9._-]/g, '');
       if (alphaOnly.length >= 2) {
@@ -610,14 +634,15 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({ onStartWorko
       }
       return rawFirst;
     }
-    if (user?.email) {
-      const prefix = user.email.split('@')[0].replace(/[0-9._-]/g, '');
+    const sourceEmail = isPreview ? currentAthlete?.email : user?.email;
+    if (sourceEmail) {
+      const prefix = sourceEmail.split('@')[0].replace(/[0-9._-]/g, '');
       if (prefix.length >= 2) {
         return prefix.charAt(0).toUpperCase() + prefix.slice(1).toLowerCase();
       }
     }
     return '';
-  }, [user]);
+  }, [user, isPreview, currentAthlete]);
 
   const [activeDraft, setActiveDraft] = useState<ActiveWorkoutDraft | null>(() => {
     if (typeof window !== 'undefined' && athleteId) {
@@ -745,6 +770,11 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({ onStartWorko
   }, [athleteId]);
 
   const checkDraftAndQueue = useCallback(() => {
+    if (isPreview) {
+      setActiveDraft(null);
+      setPendingSyncCount(0);
+      return;
+    }
     if (athleteId) {
       let draft = getActiveWorkoutDraft(athleteId);
       const hasAnyCompletedSet = draft?.completedSets && Object.values(draft.completedSets).some((arr) => arr.some(Boolean));
@@ -1369,14 +1399,7 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({ onStartWorko
   }
 
   return (
-    <div className="space-y-6 pb-32 font-sans max-w-3xl mx-auto animate-in fade-in duration-200">
-      {/* ─── 1. HEADER: SALUTO PULITO & MINIMALE (0 MS) ─── */}
-      <div>
-        <h2 className="text-2xl sm:text-3xl font-black text-[var(--color-text)] tracking-tight">
-          {athleteFirstName ? `Ciao ${athleteFirstName} 👋` : 'Il tuo Allenamento'}
-        </h2>
-      </div>
-
+    <div className="space-y-5 pb-4 font-sans max-w-3xl mx-auto animate-in fade-in duration-200">
       {/* ─── BANNER INVITO AGGIUNGI AC ALLA HOME ─── */}
       <PwaInstallBanner />
 
@@ -1403,7 +1426,13 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({ onStartWorko
           </div>
           <button
             type="button"
-            onClick={() => setIsOnboardingModalOpen(true)}
+            onClick={() => {
+              if (isPreview) {
+                showWarning('Modalità Anteprima (Sola Lettura)', 'Non puoi compilare il questionario al posto del cliente.');
+                return;
+              }
+              setIsOnboardingModalOpen(true);
+            }}
             className="px-5 py-3 rounded-2xl bg-[var(--color-primary)] text-black font-black text-xs hover:bg-[var(--color-primary-hover)] transition-all shadow-lg shrink-0 flex items-center justify-center gap-2 cursor-pointer active:scale-95"
           >
             <Sparkles className="w-4 h-4" />
@@ -1414,22 +1443,28 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({ onStartWorko
 
       {/* ─── BANNER ACCORDO & PATTO DI TESTIMONIANZA SE NON FIRMATO O DA RINNOVARE ─── */}
       {!isLoadingContract && needsContractSignature && (
-        <div className="p-5 rounded-3xl bg-slate-900 border border-amber-400/40 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-in fade-in duration-300">
+        <div className="p-5 rounded-3xl bg-[var(--color-panel)] border border-amber-400/50 shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-in fade-in duration-300">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase">
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-zinc-950 text-[10px] font-black uppercase">
                 Documento in Sospeso
               </span>
             </div>
-            <h3 className="text-base font-black text-white flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-amber-400 shrink-0" />
+            <h3 className="text-base font-black text-[var(--color-text)] flex items-center gap-2">
+              <ShieldCheck className="w-5 h-5 text-amber-500 shrink-0" />
               Termini e condizioni di utilizzo 2026/2027
             </h3>
           </div>
           <button
             type="button"
-            onClick={() => setIsContractModalOpen(true)}
-            className="px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs transition-all shadow-lg shadow-amber-400/20 shrink-0 flex items-center justify-center gap-2 cursor-pointer active:scale-95"
+            onClick={() => {
+              if (isPreview) {
+                showWarning('Modalità Anteprima (Sola Lettura)', 'Non puoi firmare il contratto al posto del cliente.');
+                return;
+              }
+              setIsContractModalOpen(true);
+            }}
+            className="px-5 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-black text-xs transition-all shadow-lg shadow-amber-400/20 shrink-0 flex items-center justify-center gap-2 cursor-pointer active:scale-95"
           >
             <span>Firma Ora</span>
           </button>

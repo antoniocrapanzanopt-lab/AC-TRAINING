@@ -23,6 +23,7 @@ import { useAthletes } from '../../context/AthletesContext';
 import { usePackages } from '../../context/PackagesContext';
 import { useSubscriptions } from '../../context/SubscriptionsContext';
 import { usePayments } from '../../context/PaymentsContext';
+import { useBusiness } from '../../context/BusinessContext';
 import { useRenewals } from '../../context/RenewalsContext';
 import { useTasks } from '../../context/TasksContext';
 import { useCommunications } from '../../context/CommunicationsContext';
@@ -46,6 +47,7 @@ import { NavigationTab } from '../../types';
 import { DashboardMetricCards } from './components/DashboardMetricCards';
 import { DashboardChart } from './components/DashboardChart';
 import { TodayPrioritiesWidget, PriorityItem } from './components/TodayPrioritiesWidget';
+import { AutomationDecisionsWidget } from './components/AutomationDecisionsWidget';
 import { RecentActivityWidget, SystemActivityItem } from './components/RecentActivityWidget';
 
 export const DashboardPage: React.FC = () => {
@@ -54,6 +56,7 @@ export const DashboardPage: React.FC = () => {
   const { packages } = usePackages();
   const { subscriptions } = useSubscriptions();
   const { payments } = usePayments();
+  const { payments: businessPayments } = useBusiness();
   const { renewals } = useRenewals();
   const { tasks } = useTasks();
   const { communications } = useCommunications();
@@ -93,15 +96,24 @@ export const DashboardPage: React.FC = () => {
       return calc.isOverdue;
     }).length;
 
-    const totalToCollect = activePayments.reduce((sum, p) => sum + p.residualAmount, 0);
+    const legacyToCollect = activePayments.reduce((sum, p) => sum + p.residualAmount, 0);
+    const businessToCollect = businessPayments
+      .filter((p) => p.status === 'in_attesa')
+      .reduce((sum, p) => sum + p.amount, 0);
+    const totalToCollect = businessPayments.length > 0 ? businessToCollect : legacyToCollect;
 
-    const collectedThisMonth = payments.reduce((sum, p) => {
+    const legacyCollectedThisMonth = payments.reduce((sum, p) => {
       const paidDateStr = p.paymentDate || p.paidDate;
       if (paidDateStr && paidDateStr.startsWith(currentMonthStr)) {
         return sum + p.paidAmount;
       }
       return sum;
     }, 0);
+    const businessCollectedThisMonth = businessPayments
+      .filter((p) => p.status === 'incassato' && p.payment_date.startsWith(currentMonthStr))
+      .reduce((sum, p) => sum + p.amount, 0);
+    const collectedThisMonth =
+      businessPayments.length > 0 ? businessCollectedThisMonth : legacyCollectedThisMonth;
 
     const tasksToComplete = tasks.filter((t) => t.status !== 'completed' && t.status !== 'cancelled').length;
 
@@ -131,7 +143,7 @@ export const DashboardPage: React.FC = () => {
       renewalRate,
       estimatedChurn,
     };
-  }, [athletes, subscriptions, packages, payments, renewals, tasks, currentMonthStr, now]);
+  }, [athletes, subscriptions, packages, payments, businessPayments, renewals, tasks, currentMonthStr, now]);
 
   // Atleti senza scheda attiva
   const unassignedAthletes = useMemo(() => {
@@ -214,8 +226,8 @@ export const DashboardPage: React.FC = () => {
         priorityLevel: 'normal',
         title: `Contatta: ${first.fullName}`,
         subtitle: 'Invia il messaggio di benvenuto o pianifica il check-in conoscitivo',
-        actionLabel: 'Invia Messaggio',
-        targetTab: 'messaggi',
+        actionLabel: 'Apri Comunicazioni',
+        targetTab: 'comunicazioni',
         athleteId: first.id,
       });
     }
@@ -557,6 +569,16 @@ export const DashboardPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* ─── AUTOMAZIONI: DA APPROVARE OGGI (REGOLE #1 E #3) ─── */}
+      <AutomationDecisionsWidget
+        onNavigate={(tab, athleteId) => {
+          if (athleteId) {
+            setSelectedAthleteId(athleteId);
+          }
+          setActiveTab(tab);
+        }}
+      />
 
       {/* ─── 2. PRIORITÀ DI OGGI (MAX 3 TASK FOCUS) ─── */}
       <TodayPrioritiesWidget

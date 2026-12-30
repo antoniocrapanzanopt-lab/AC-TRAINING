@@ -66,6 +66,7 @@ interface WorkoutPlayerProps {
   targetAthleteId?: string;
   targetWeekNumber?: number;
   targetDayName?: string;
+  isReadOnlyPreview?: boolean;
   onClose: () => void;
 }
 
@@ -75,6 +76,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   targetAthleteId,
   targetWeekNumber,
   targetDayName,
+  isReadOnlyPreview = false,
   onClose,
 }) => {
   // Mantiene lo schermo dello smartphone sempre acceso durante l'esecuzione dell'allenamento
@@ -197,13 +199,16 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   // STORICO SESSIONI PRECEDENTI (GHOST LOG)
   const [previousHistoryMap, setPreviousHistoryMap] = useState<Record<string, PreviousExerciseHistory>>({});
 
-  // Risolutore unificato e infallibile per lo storico esercizi (combina ID, nome normalizzato e match intelligente per Giorno/Protocollo)
+  // Risolutore unificato per lo storico esercizi (priorità a exercise_catalog_id, poi ID istanza, poi nome normalizzato)
   const resolvePreviousHistory = useCallback((ex?: WorkoutExercise): PreviousExerciseHistory | undefined => {
     if (!ex) return undefined;
+    const catId = ex.exercise_catalog_id;
     const exId = ex.id;
     const exName = ex.name;
     let base: PreviousExerciseHistory | undefined;
-    if (exId && previousHistoryMap[exId]) base = previousHistoryMap[exId];
+    if (catId && previousHistoryMap[`cat_${catId}`]) base = previousHistoryMap[`cat_${catId}`];
+    if (!base && catId && previousHistoryMap[catId]) base = previousHistoryMap[catId];
+    if (!base && exId && previousHistoryMap[exId]) base = previousHistoryMap[exId];
     if (!base) {
       const norm = normalizeName(exName || '');
       if (norm && previousHistoryMap[norm]) base = previousHistoryMap[norm];
@@ -330,8 +335,8 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
     if (hasInitializedRef.current) return;
     hasInitializedRef.current = true;
 
-    // Controlla se esiste una bozza locale per questo atleta e workout
-    const savedDraft = getActiveWorkoutDraft(athleteId);
+    // Controlla se esiste una bozza locale per questo atleta e workout (saltato in anteprima Coach)
+    const savedDraft = isReadOnlyPreview ? null : getActiveWorkoutDraft(athleteId);
     const hasAnyCompletedSet = savedDraft?.completedSets && Object.values(savedDraft.completedSets).some((arr) => arr.some(Boolean));
 
     if (savedDraft && (savedDraft.workout?.id === workout.id || savedDraft.workout?.title === workout.title) && (hasAnyCompletedSet || (savedDraft.elapsedSeconds && savedDraft.elapsedSeconds > 0))) {
@@ -384,6 +389,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
 
   // ── 3. AUTOSAVE LOCALE DEBOUNCED ANTI-FREEZE ──
   const flushAutosave = useCallback(() => {
+    if (isReadOnlyPreview) return;
     if (!athleteId) return;
     if (autosaveTimeoutRef.current) {
       clearTimeout(autosaveTimeoutRef.current);
@@ -706,7 +712,8 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
         setIsRoundRestActive(false);
         if (isRestAudioEnabled()) playRestCompleteTone();
         if (navigator.vibrate) navigator.vibrate([120, 60, 200, 60, 200]);
-        // Avanza automaticamente al prossimo giro
+        // Avanza automaticamente al prossimo giro azzerando eventuali recuperi residui del giro precedente
+        setRestTimer(null);
         setCompletedSets({});
         setCurrentRound(prev => prev + 1);
         setActiveExerciseModalIndex(0);
@@ -718,6 +725,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   // Avanza al giro successivo (resetta i completedSets e incrementa currentRound)
   const handleStartNextRound = useCallback(() => {
     initOrResumeAudioContext();
+    setRestTimer(null);
     setCompletedSets({});
     setCurrentRound(prev => prev + 1);
     setIsRoundRestActive(false);
@@ -801,6 +809,16 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
 
   // ── 4. SALVATAGGIO RESILIENTE CON FALLBACK OFFLINE E TRANSAZIONALITÀ ──
   const executeWorkoutSave = async () => {
+    if (isReadOnlyPreview) {
+      setShowQuestionnaireModal(false);
+      setIsTimerRunning(false);
+      showWarning(
+        'Modalità Anteprima (Sola Lettura)',
+        'Test completato: nessuna sessione o log è stato salvato sul profilo del cliente.'
+      );
+      onClose();
+      return;
+    }
     if (isSubmittingRef.current) return;
     isSubmittingRef.current = true;
     setIsTimerRunning(false);
@@ -1113,9 +1131,14 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-[var(--color-bg)] z-50 flex flex-col font-sans overflow-hidden">
+    <div className="fixed inset-0 bg-[var(--color-surface)] dark:bg-gradient-to-b dark:from-[var(--color-surface)] dark:via-cyan-950/20 dark:to-[var(--color-surface)] z-50 flex flex-col font-sans overflow-hidden">
+      {isReadOnlyPreview && (
+        <div className="bg-zinc-950 border-b border-amber-500/50 px-3 py-1.5 text-center text-[11px] font-black text-amber-400 tracking-wide shrink-0">
+          ANTEPRIMA CLIENTE • SOLA LETTURA — Puoi testare il Workout Player senza salvare dati sul profilo del cliente
+        </div>
+      )}
       {/* ── HEADER LIVE ELEGANTE & SPAZIOSO ── */}
-      <div className="bg-[var(--color-surface)]/95 backdrop-blur-xl border-b border-[var(--color-border)] px-2.5 sm:px-6 lg:px-8 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2.5 sm:pb-4 shadow-lg relative z-20 shrink-0">
+      <div className="bg-[var(--color-surface)] px-2.5 sm:px-6 lg:px-8 pt-[calc(0.5rem+env(safe-area-inset-top,0px))] pb-2.5 sm:pb-4 relative z-20 shrink-0">
         <div className="max-w-4xl xl:max-w-5xl mx-auto flex items-center justify-between gap-1.5 sm:gap-3">
           <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1">
             <button
@@ -1146,29 +1169,29 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
               </div>
             ) : (
               /* STATO WORKOUT AVVIATO: CRONOMETRO & STATO SYNC */
-              <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
-                {/* Timer Badge Interattivo con Controlli Play / Pausa / Reset */}
-                <div className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-3.5 py-1.5 sm:py-2 rounded-xl sm:rounded-2xl border transition-all shadow-sm shrink-0 ${
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                {/* Timer Badge Pulito & Armonioso */}
+                <div className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border transition-colors shrink-0 ${
                   isTimerRunning
-                    ? 'bg-amber-500/20 border-amber-500/40 text-[var(--color-primary)]'
-                    : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                    ? 'bg-[var(--color-surface-strong)] border-cyan-400/35 text-[var(--color-text)]'
+                    : 'bg-[var(--color-surface-strong)] border-amber-400/40 text-amber-300'
                 }`}>
-                  <span className="font-mono text-xs sm:text-base font-black flex items-center gap-1">
-                    <Clock className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isTimerRunning ? 'text-[var(--color-primary)] animate-pulse' : 'text-slate-300'}`} />
+                  <span className="font-mono text-xs sm:text-sm font-black flex items-center gap-1.5">
+                    <Clock className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isTimerRunning ? 'text-cyan-400' : 'text-amber-400'}`} />
                     {formatTime(elapsedTime)}
                   </span>
 
                   {/* Divider */}
-                  <div className="w-[1px] h-3.5 sm:h-4 bg-slate-700 mx-0.5" />
+                  <div className="w-px h-3.5 bg-[var(--color-border)] mx-0.5" />
 
                   {/* Pulsante Pausa / Riprendi */}
                   <button
                     type="button"
                     onClick={isTimerRunning ? handlePauseTimer : handleStartOrResumeTimer}
-                    className={`p-1 sm:p-1.5 rounded-lg text-xs sm:text-sm font-black transition-all active:scale-95 cursor-pointer min-h-[28px] sm:min-h-[32px] flex items-center justify-center ${
+                    className={`p-1 rounded-lg transition-colors active:scale-95 cursor-pointer flex items-center justify-center ${
                       isTimerRunning
-                        ? 'text-amber-300 hover:bg-amber-500/20'
-                        : 'text-emerald-400 hover:bg-emerald-500/20 flex items-center gap-1 px-1.5'
+                        ? 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-panel)]'
+                        : 'text-cyan-400 hover:bg-cyan-400/15 gap-1 px-1.5'
                     }`}
                     title={isTimerRunning ? 'Metti in pausa il cronometro' : 'Riprendi il cronometro'}
                   >
@@ -1176,8 +1199,8 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
                       <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" />
                     ) : (
                       <>
-                        <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current text-emerald-400" />
-                        <span className="text-[11px] sm:text-xs font-black uppercase hidden xs:inline">Riprendi</span>
+                        <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current" />
+                        <span className="text-[11px] font-bold hidden sm:inline">Riprendi</span>
                       </>
                     )}
                   </button>
@@ -1186,24 +1209,24 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
                   <button
                     type="button"
                     onClick={handleResetTimer}
-                    className="p-1 sm:p-1.5 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 transition-all active:scale-95 cursor-pointer min-h-[28px] sm:min-h-[32px]"
+                    className="p-1 text-[var(--color-text-muted)] hover:text-[var(--color-text)] rounded-lg hover:bg-[var(--color-panel)] transition-colors active:scale-95 cursor-pointer"
                     title="Azzera il cronometro"
                   >
-                    <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                    <RotateCcw className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
-                {/* Badge Stato Salvataggio */}
-                <span className="text-xs sm:text-sm text-slate-300 hidden md:flex items-center gap-1.5 font-bold">
+                {/* Badge Stato Salvataggio sobrio */}
+                <span className="text-xs hidden md:flex items-center gap-1.5 font-medium">
                   {isOnline ? (
-                    <span className="flex items-center gap-1.5 text-emerald-400 font-black" title={lastSavedText}>
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="flex items-center gap-1.5 text-[var(--color-text-muted)]" title={lastSavedText}>
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
                       <span>{lastSavedText}</span>
                     </span>
                   ) : (
-                    <span className="flex items-center gap-1.5 text-amber-400 font-black">
-                      <WifiOff className="w-4 h-4 text-amber-400" />
-                      <span>Offline (Dati al sicuro)</span>
+                    <span className="flex items-center gap-1.5 text-amber-400 font-semibold">
+                      <WifiOff className="w-3.5 h-3.5" />
+                      <span>Offline</span>
                     </span>
                   )}
                 </span>
@@ -1212,16 +1235,16 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
           </div>
 
           {/* Destra: Azioni Header */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {(isWorkoutStarted || hasAnyProgress) && (
               <button
                 type="button"
                 onClick={handleOpenFinishFlow}
                 disabled={isSaving}
-                className="min-h-[38px] sm:min-h-[46px] px-3 sm:px-7 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs sm:text-base flex items-center gap-1.5 sm:gap-2 shadow-lg shadow-emerald-500/25 active:scale-95 transition-all cursor-pointer shrink-0"
+                className="min-h-[38px] sm:min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-black text-xs sm:text-sm flex items-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer shrink-0"
               >
-                <Check className="w-4 h-4 sm:w-5 sm:h-5 stroke-[3.5]" />
-                <span className="hidden xs:inline">Completa</span>
+                <Check className="w-4 h-4 stroke-[3]" />
+                <span className="hidden sm:inline">Completa</span>
               </button>
             )}
           </div>
@@ -1329,11 +1352,11 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       {/* ── BANNER FINE CIRCUITO: TERMINA O AGGIUNGI UN'ALTRA SERIE (RIPETIBILE) ── */}
       {isCircuitMode && isCurrentRoundCompleted && currentRound >= effectiveTotalRounds && !isRoundRestActive && isWorkoutStarted && (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-40 flex flex-col items-center justify-center gap-6 px-6">
-          <div className="flex flex-col items-center gap-4 text-center max-w-sm w-full p-6 rounded-3xl bg-slate-900/95 border border-slate-800 shadow-2xl">
+          <div className="flex flex-col items-center gap-4 text-center max-w-sm w-full p-6 rounded-3xl bg-[var(--color-panel)] border border-[var(--color-border)] shadow-2xl">
             <div className="text-5xl">🏆</div>
             <div className="space-y-1.5">
-              <h2 className="text-2xl font-black text-white">Circuito Completato!</h2>
-              <p className="text-slate-300 text-sm leading-relaxed">
+              <h2 className="text-2xl font-black text-[var(--color-text)]">Circuito Completato!</h2>
+              <p className="text-[var(--color-text-muted)] text-sm leading-relaxed">
                 {extraRounds > 0
                   ? `Hai completato ${currentRound} serie (${circuitConfig.totalRounds} previste + ${extraRounds} extra). Vuoi finire o aggiungerne ancora una?`
                   : `Hai completato tutte le ${effectiveTotalRounds} serie previste. Vuoi finire o aggiungere un'altra serie?`}
@@ -1364,7 +1387,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
       )}
 
       {/* SCROLLABLE EXERCISES LIST - OTTIMIZZATO PER SPAZIO E LARGHEZZA */}
-      <div className={`flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 ${!isWorkoutStarted ? 'pb-36' : 'pb-28'} bg-[var(--color-bg)]`}>
+      <div className={`flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 ${!isWorkoutStarted ? 'pb-36' : 'pb-28'} bg-[var(--color-surface)]`}>
         <div className="max-w-4xl xl:max-w-5xl mx-auto space-y-3 sm:space-y-4">
 
           {/* ── HEADER CIRCUITO / HIIT ────────────────────────────────────── */}
@@ -1497,45 +1520,38 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
               elements.push(
                 <div
                   key={`group-block-${gInfo.groupTag}-${i}`}
-                  className={`rounded-3xl p-3 sm:p-4 space-y-2.5 border-2 shadow-lg transition-all my-3 ${
+                  className={`rounded-2xl p-2.5 sm:p-3 space-y-2 border shadow-sm transition-all my-3 ${
                     isSuperset
-                      ? 'bg-purple-500/[0.08] border-purple-500/60 shadow-purple-500/10'
-                      : 'bg-cyan-500/[0.08] border-cyan-500/60 shadow-cyan-500/10'
+                      ? 'bg-amber-400/[0.04] border-amber-400/40'
+                      : 'bg-[var(--color-surface-strong)]/60 border-[var(--color-border)]'
                   }`}
                 >
-                  {/* Header esplicito del Blocco Jump Serie / Super Serie */}
+                  {/* Header compatto del Blocco Super Serie / Circuito */}
                   <div
-                    className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl border ${
+                    className={`flex items-center gap-2.5 px-3 py-2 rounded-xl border ${
                       isSuperset
-                        ? 'bg-purple-500/15 border-purple-500/40 text-purple-100'
-                        : 'bg-cyan-500/15 border-cyan-500/40 text-cyan-100'
+                        ? 'bg-amber-400/10 border-amber-400/30 text-[var(--color-text)]'
+                        : 'bg-[var(--color-surface)] border-[var(--color-border)] text-[var(--color-text)]'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <div
-                        className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-black ${
-                          isSuperset ? 'bg-purple-500 text-white force-text-white' : 'bg-cyan-500 text-slate-950'
-                        }`}
-                      >
-                        {isSuperset ? <Layers className="w-4 h-4 stroke-[2.5]" /> : <Repeat className="w-4 h-4 stroke-[2.5]" />}
+                    <div
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 font-black ${
+                        isSuperset
+                          ? 'bg-amber-400 text-zinc-950'
+                          : 'bg-zinc-800 text-zinc-100'
+                      }`}
+                    >
+                      {isSuperset ? <Layers className="w-4 h-4 stroke-[2.5]" /> : <Repeat className="w-4 h-4 stroke-[2.5]" />}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-black uppercase tracking-wider">
+                        {isSuperset
+                          ? `Super Serie · ${gInfo.baseLetter}1 + ${gInfo.baseLetter}2`
+                          : `Circuito ${gInfo.baseLetter} · ${groupExercises.length} esercizi`}
                       </div>
-                      <div>
-                        <div className="text-xs sm:text-sm font-black uppercase tracking-wider flex items-center gap-2">
-                          <span>
-                            {isSuperset
-                              ? `⚡ JUMP SERIE / SUPER SERIE (${gInfo.baseLetter}1 + ${gInfo.baseLetter}2)`
-                              : `🔄 CIRCUITO ${gInfo.baseLetter} (${groupExercises.length} ESERCIZI)`}
-                          </span>
-                        </div>
-                        <p className={`text-[11px] sm:text-xs font-semibold mt-0.5 ${isSuperset ? 'text-purple-200' : 'text-cyan-200'}`}>
-                          Alterna 1 serie di{' '}
-                          <strong className="text-white font-black">{groupExercises[0]?.name}</strong> e 1 serie di{' '}
-                          <strong className="text-white font-black">
-                            {groupExercises.slice(1).map((e) => e.name).join(' + ')}
-                          </strong>{' '}
-                          fino a completare tutte le serie.
-                        </p>
-                      </div>
+                      <p className="text-[11px] text-[var(--color-text-muted)] font-medium mt-0.5">
+                        Alterna 1 serie per esercizio fino a completare il blocco.
+                      </p>
                     </div>
                   </div>
 
@@ -1572,17 +1588,17 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
                           {posInArr < groupIndices.length - 1 && (
                             <div className="flex items-center justify-center py-0.5">
                               <div
-                                className={`px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider border flex items-center gap-1.5 shadow-sm ${
+                                className={`px-3 py-1 rounded-full text-[11px] font-bold border flex items-center gap-1.5 ${
                                   isSuperset
-                                    ? 'bg-purple-500/25 border-purple-400/50 text-purple-200'
-                                    : 'bg-cyan-500/25 border-cyan-400/50 text-cyan-200'
+                                    ? 'bg-amber-400/10 border-amber-400/35 text-amber-500 dark:text-amber-300'
+                                    : 'bg-[var(--color-surface)] border-[var(--color-border)] text-[var(--color-text-muted)]'
                                 }`}
                               >
-                                <Repeat className="w-3.5 h-3.5 animate-spin" style={{ animationDuration: '6s' }} />
+                                <Repeat className="w-3 h-3 shrink-0" />
                                 <span>
                                   {groupEx.rest_seconds
-                                    ? `Recupera ${groupEx.rest_seconds}s e passa subito a ${groupExercises[posInArr + 1]?.name}`
-                                    : `Passa subito senza recupero a ${groupExercises[posInArr + 1]?.name}`}
+                                    ? `Rec. ${groupEx.rest_seconds}s poi passa al prossimo`
+                                    : 'Passa subito al prossimo'}
                                 </span>
                               </div>
                             </div>
@@ -1692,6 +1708,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
             completedSetsMap={completedSets[currentEx.id] || []}
             noteFeedback={exerciseNotes[currentEx.id] || ''}
             previousHistory={resolvePreviousHistory(currentEx)}
+            currentWorkoutId={workout.id}
             restTimer={restTimer}
             totalRestSeconds={totalRestSeconds}
             onSkipRest={handleSkipRest}

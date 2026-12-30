@@ -1,31 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
 import { ToastContainer } from './components/common/ToastContainer';
-import { FloatingChatWidget } from './components/chat/FloatingChatWidget';
 import { PageContainer } from './pages/PageContainer';
 import { DashboardPage } from './pages/dashboard/DashboardPage';
-import { AthletesPage } from './pages/athletes/AthletesPage';
-import { PackagesPage } from './pages/packages/PackagesPage';
-import { SubscriptionsPage } from './pages/subscriptions/SubscriptionsPage';
-import { PaymentsPage } from './pages/payments/PaymentsPage';
-import { DeadlinesPage } from './pages/deadlines/DeadlinesPage';
-import { RenewalsPage } from './pages/renewals/RenewalsPage';
-import { TasksPage } from './pages/tasks/TasksPage';
-import { CalendarPage } from './pages/calendar/CalendarPage';
-import { DocumentsPage } from './pages/documents/DocumentsPage';
-import { CommunicationsPage } from './pages/communications/CommunicationsPage';
-import { SettingsPage } from './pages/settings/SettingsPage';
-import { CollaboratorsPage } from './pages/collaborators/CollaboratorsPage';
-import { AtletaPortalePage } from './pages/athlete-portal/AtletaPortalePage';
-import { WorkoutsPage } from './pages/workouts/WorkoutsPage';
-import { ExercisesPage } from './pages/exercises/ExercisesPage';
-import { ProgressionsPage } from './pages/progressions/ProgressionsPage';
-import { WorkoutHistoryPage } from './pages/workouts/WorkoutHistoryPage';
-import { MessagesPage } from './pages/messages/MessagesPage';
-import { NutritionEstimatorPage } from './pages/nutrition/NutritionEstimatorPage';
-import { AnalysisReportsPage } from './pages/analytics/AnalysisReportsPage';
-import { NotificationsPage } from './pages/notifications/NotificationsPage';
 import { NotificationToast } from './components/notifications/NotificationToast';
 import { useNotifications } from './context/NotificationsContext';
 import { useAthletes } from './context/AthletesContext';
@@ -33,14 +11,74 @@ import { useApp } from './context/AppContext';
 import { NavigationTab } from './types';
 import { resolveNotificationNavigation } from './utils/notificationNavigator';
 
+// Code Splitting: carica le pagine secondarie e pesanti solo quando servono
+const AthletesPage = lazy(() =>
+  import('./pages/athletes/AthletesPage').then((m) => ({ default: m.AthletesPage }))
+);
+const BusinessHubPage = lazy(() =>
+  import('./pages/business/BusinessHubPage').then((m) => ({ default: m.BusinessHubPage }))
+);
+const TasksPage = lazy(() =>
+  import('./pages/tasks/TasksPage').then((m) => ({ default: m.TasksPage }))
+);
+const CalendarPage = lazy(() =>
+  import('./pages/calendar/CalendarPage').then((m) => ({ default: m.CalendarPage }))
+);
+const DocumentsPage = lazy(() =>
+  import('./pages/documents/DocumentsPage').then((m) => ({ default: m.DocumentsPage }))
+);
+const CommunicationsPage = lazy(() =>
+  import('./pages/communications/CommunicationsPage').then((m) => ({ default: m.CommunicationsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const CollaboratorsPage = lazy(() =>
+  import('./pages/collaborators/CollaboratorsPage').then((m) => ({ default: m.CollaboratorsPage }))
+);
+const AtletaPortalePage = lazy(() =>
+  import('./pages/athlete-portal/AtletaPortalePage').then((m) => ({ default: m.AtletaPortalePage }))
+);
+const WorkoutsPage = lazy(() =>
+  import('./pages/workouts/WorkoutsPage').then((m) => ({ default: m.WorkoutsPage }))
+);
+const ExercisesPage = lazy(() =>
+  import('./pages/exercises/ExercisesPage').then((m) => ({ default: m.ExercisesPage }))
+);
+const ProgressionsPage = lazy(() =>
+  import('./pages/progressions/ProgressionsPage').then((m) => ({ default: m.ProgressionsPage }))
+);
+const WorkoutHistoryPage = lazy(() =>
+  import('./pages/workouts/WorkoutHistoryPage').then((m) => ({ default: m.WorkoutHistoryPage }))
+);
+const NutritionEstimatorPage = lazy(() =>
+  import('./pages/nutrition/NutritionEstimatorPage').then((m) => ({ default: m.NutritionEstimatorPage }))
+);
+const AnalysisReportsPage = lazy(() =>
+  import('./pages/analytics/AnalysisReportsPage').then((m) => ({ default: m.AnalysisReportsPage }))
+);
+const NotificationsPage = lazy(() =>
+  import('./pages/notifications/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
+);
+
+const PageLoadingFallback: React.FC = () => (
+  <div className="flex items-center justify-center min-h-[260px] w-full">
+    <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-zinc-950 border border-zinc-800 text-xs font-bold text-zinc-400">
+      <span className="w-3.5 h-3.5 rounded-full border-2 border-amber-400/30 border-t-amber-400 animate-spin" />
+      <span>Caricamento sezione…</span>
+    </div>
+  </div>
+);
+
 const tabTitles: Record<NavigationTab, string> = {
   dashboard: 'Dashboard Generale',
   atleti: 'Gestione Atleti',
-  pacchetti: 'Pacchetti e Servizi',
-  abbonamenti: 'Gestione Abbonamenti',
-  pagamenti: 'Storico Pagamenti',
-  scadenze: 'Scadenze e Scadenzario',
-  rinnovi: 'Rinnovi Abbonamenti',
+  business: 'Business & Incassi',
+  pacchetti: 'Business & Incassi',
+  abbonamenti: 'Business & Incassi',
+  pagamenti: 'Business & Incassi',
+  scadenze: 'Business & Incassi',
+  rinnovi: 'Business & Incassi',
   attivita: 'Registro Attività',
   calendario: 'Calendario Appuntamenti',
   documenti: 'Gestione Documenti',
@@ -66,16 +104,13 @@ const renderPage = (tab: NavigationTab, onNavigateToTab: (t: NavigationTab) => v
       return <DashboardPage />;
     case 'atleti':
       return <AthletesPage />;
+    case 'business':
     case 'pacchetti':
-      return <PackagesPage />;
     case 'abbonamenti':
-      return <SubscriptionsPage />;
     case 'pagamenti':
-      return <PaymentsPage />;
     case 'scadenze':
-      return <DeadlinesPage />;
     case 'rinnovi':
-      return <RenewalsPage />;
+      return <BusinessHubPage />;
     case 'attivita':
       return <TasksPage />;
     case 'calendario':
@@ -106,7 +141,7 @@ const renderPage = (tab: NavigationTab, onNavigateToTab: (t: NavigationTab) => v
     case 'atleta_portale':
       return <AtletaPortalePage />;
     case 'messaggi':
-      return <MessagesPage />;
+      return <DashboardPage />;
     case 'notifiche':
       return <NotificationsPage onNavigateToTab={onNavigateToTab} />;
     default:
@@ -139,11 +174,12 @@ export const MainLayout: React.FC = () => {
   if (isAnalysisFullscreen) {
     return (
       <div className="min-h-screen w-full bg-slate-950 text-[var(--color-text)] flex flex-col font-sans">
-        <AnalysisReportsPage
-          isFullscreen
-          onBackToPlatform={handleBackToPlatform}
-        />
-        <FloatingChatWidget />
+        <Suspense fallback={<PageLoadingFallback />}>
+          <AnalysisReportsPage
+            isFullscreen
+            onBackToPlatform={handleBackToPlatform}
+          />
+        </Suspense>
         <ToastContainer />
         <NotificationToast
           notification={activeToast}
@@ -177,10 +213,11 @@ export const MainLayout: React.FC = () => {
           onCloseMobile={() => setIsMobileMenuOpen(false)}
         />
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full min-w-0 overflow-x-hidden">
-          {renderPage(activeTab, setActiveTab)}
+          <Suspense fallback={<PageLoadingFallback />}>
+            {renderPage(activeTab, setActiveTab)}
+          </Suspense>
         </main>
       </div>
-      <FloatingChatWidget />
       <ToastContainer />
       <NotificationToast
         notification={activeToast}

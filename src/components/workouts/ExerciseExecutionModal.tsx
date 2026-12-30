@@ -21,7 +21,6 @@ import {
   RotateCcw,
   Plus,
   Trash2,
-  MessageSquare,
   Layers,
   Repeat,
 } from 'lucide-react';
@@ -49,6 +48,7 @@ interface ExerciseExecutionModalProps {
   completedSetsMap: boolean[];
   noteFeedback: string;
   previousHistory?: PreviousExerciseHistory;
+  currentWorkoutId?: string;
   restTimer: number | null;
   totalRestSeconds: number;
   onSkipRest: () => void;
@@ -84,6 +84,7 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
   completedSetsMap,
   noteFeedback,
   previousHistory,
+  currentWorkoutId,
   restTimer,
   totalRestSeconds,
   onSkipRest,
@@ -146,7 +147,7 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
   const pausedRemainingMsRef = useRef<number | null>(null);
   const lastBeepSecRef = useRef<number | null>(null);
 
-  // Inizializzazione / Reset all'apertura o cambio esercizio
+  // Inizializzazione / Reset all'apertura, cambio esercizio o cambio giro (fix: evita salto fase 'work' a fine giro!)
   useEffect(() => {
     if (!isCircuitMode || !isOpen) return;
     const workSec = workSecondsPlanned;
@@ -159,7 +160,7 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
     setCircuitTimeRemaining(workSec);
     setIsCircuitPaused(false);
     initOrResumeAudioContext();
-  }, [exerciseIndex, isCircuitMode, isOpen, workSecondsPlanned]);
+  }, [exerciseIndex, circuitRound, isCircuitMode, isOpen, workSecondsPlanned]);
 
   const toggleAudio = () => {
     setIsAudioOn((prev) => {
@@ -480,10 +481,10 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
     <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-xl flex flex-col justify-center items-center p-0 sm:p-4 md:p-6 lg:p-8 overflow-hidden animate-in fade-in duration-200">
       
       {/* CARD MODALE PRINCIPALE - GRANDE, SPAZIOSA & CONFORTEVOLE */}
-      <div className="bg-[var(--color-bg)] border-t sm:border border-[var(--color-panel-border)] rounded-t-3xl sm:rounded-3xl w-full max-w-4xl xl:max-w-5xl h-full max-h-[100dvh] sm:max-h-[94vh] flex flex-col shadow-2xl overflow-hidden relative">
+      <div className="bg-[var(--color-surface)] border-t sm:border border-[var(--color-panel-border)] rounded-t-3xl sm:rounded-3xl w-full max-w-4xl xl:max-w-5xl h-full max-h-[100dvh] sm:max-h-[94vh] flex flex-col shadow-2xl overflow-hidden relative">
         
-        {/* ── HEADER MODALE ESERCIZIO (PREMIUM, RESPIRO E PROTAGONISTA) ── */}
-        <div className="bg-[var(--color-surface)]/95 backdrop-blur-xl border-b border-[var(--color-border)] px-4 py-3.5 sm:px-6 sm:py-5 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] sm:pt-5 flex flex-col gap-3 shrink-0 relative z-20 shadow-sm">
+        {/* ── HEADER MODALE ESERCIZIO (OPACO, ZERO TRASPARENZE IN SCROLL) ── */}
+        <div className="bg-[var(--color-surface)] border-b border-[var(--color-border)] px-4 py-3 sm:px-6 sm:py-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] sm:pt-4 flex flex-col gap-2.5 shrink-0 relative z-20">
           
           {/* Top Bar: Progress info a Sinistra + Close Button Isolato a Destra */}
           <div className="flex items-center justify-between gap-3 w-full">
@@ -585,8 +586,8 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
                       }}
                       className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all cursor-pointer flex items-center gap-1.5 ${
                         isCurrent
-                          ? 'bg-purple-500 text-slate-950 border-purple-400 shadow-md'
-                          : 'bg-slate-900/90 text-slate-200 border-slate-700 hover:border-purple-400 hover:text-white'
+                          ? 'bg-amber-400 text-zinc-950 border-amber-400 shadow-sm'
+                          : 'bg-[var(--color-surface-strong)] text-[var(--color-text-muted)] border-[var(--color-border)] hover:border-amber-400/50 hover:text-[var(--color-text)]'
                       }`}
                     >
                       <span className="font-mono">{member.groupInfo.label}</span>
@@ -598,7 +599,7 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
             </div>
           )}
 
-          {/* Action Pills Rapide: Video Tutorial 3D & Storico Seduta */}
+          {/* Action Pill Rapida: Video Tutorial 3D */}
           <div className="flex items-center gap-2.5 flex-wrap pt-0.5">
             {isCircuitMode && circuitPhase === 'rest' && nextExercise ? (
               <button
@@ -607,11 +608,11 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
                   setAnatomyTargetExercise(nextExercise);
                   setShowAnatomyModal(true);
                 }}
-                className="min-w-[44px] min-h-[44px] px-4 h-12 rounded-2xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 hover:text-white transition-all active:scale-95 flex items-center gap-2 cursor-pointer shadow-md text-xs sm:text-sm font-black"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/40 text-amber-700 dark:text-amber-300 transition-all active:scale-95 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-bold"
                 title={`Video Tutorial 3D di ${nextExercise.name}`}
               >
-                <Video className="w-5 h-5 shrink-0 text-amber-400" />
-                <span>Video 3D Prossimo: {nextExercise.name}</span>
+                <Video className="w-4 h-4 shrink-0 text-amber-500" />
+                <span>Video prossimo: {nextExercise.name}</span>
               </button>
             ) : (
               <button
@@ -620,25 +621,12 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
                   setAnatomyTargetExercise(exercise);
                   setShowAnatomyModal(true);
                 }}
-                className="min-w-[44px] min-h-[44px] px-4 h-12 rounded-2xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-400 hover:text-white transition-all active:scale-95 flex items-center gap-2 cursor-pointer shadow-md text-xs sm:text-sm font-black"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[var(--color-surface-strong)] hover:border-amber-400/50 border border-[var(--color-border)] text-[var(--color-text)] transition-all active:scale-95 flex items-center gap-2 cursor-pointer text-xs sm:text-sm font-bold"
                 title="Video Tutorial & Guida Esecuzione 3D"
                 aria-label="Video Tutorial 3D"
               >
-                <Video className="w-5 h-5 shrink-0" />
+                <Video className="w-4 h-4 shrink-0 text-amber-500" />
                 <span>Video Tutorial 3D</span>
-              </button>
-            )}
-
-            {previousHistory && previousHistory.sets.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowHistoryModal(true)}
-                className="min-w-[44px] min-h-[44px] px-4 h-12 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 text-slate-800 hover:text-slate-950 dark:text-slate-200 dark:hover:text-white transition-all active:scale-95 flex items-center gap-2 cursor-pointer shadow-xs text-xs sm:text-sm font-black"
-                title="Storico carichi passati"
-                aria-label="Storico carichi passati"
-              >
-                <History className="w-5 h-5 text-sky-500 dark:text-sky-400" />
-                <span>Storico Seduta</span>
               </button>
             )}
           </div>
@@ -841,245 +829,173 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
             </div>
           )}
 
-          {/* 1. BRIEF OPERATIVO PRESCRIZIONE COACH */}
-          <div className="bg-[var(--color-panel)] border-2 border-slate-200 dark:border-slate-700/80 p-4 sm:p-5 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 shadow-lg">
-            {/* Obiettivo Principale: Serie x Reps / Tempo */}
-            <div className="flex items-center gap-3.5">
-              <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shrink-0 shadow-sm ${
-                isCircuitMode ? 'bg-purple-500/20 border border-purple-500/40 text-purple-600 dark:text-purple-400' : 'bg-[var(--color-primary)]/20 border border-[var(--color-primary)]/40 text-[var(--color-primary)]'
-              }`}>
-                {isCircuitMode ? <Zap className="w-7 h-7" /> : <Dumbbell className="w-7 h-7" />}
-              </div>
-              <div>
-                <span className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 block">
-                  {isCircuitMode ? 'Stazione Circuito' : 'Target Prescritto'}
-                </span>
-                <div className="flex items-baseline gap-2 font-bold text-slate-900 dark:text-white flex-wrap">
-                  {isCircuitMode ? (
-                    <>
-                      <span className="text-xl sm:text-3xl font-black text-purple-600 dark:text-purple-300 font-mono">Giro {circuitRound}</span>
-                      <span className="text-sm font-black text-slate-500 dark:text-slate-400 uppercase">di {circuitTotalRounds} ·</span>
-                      <span className="text-xl sm:text-3xl font-black text-slate-900 dark:text-white">{workSecondsPlanned}s lavoro</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="text-2xl sm:text-4xl font-black text-[var(--color-primary)] font-mono">{exercise.sets}</span>
-                      <span className="text-sm font-black text-slate-600 dark:text-slate-300 uppercase">serie ×</span>
-                      <span className="text-xl sm:text-3xl font-black text-slate-900 dark:text-white">{formattedTarget}</span>
-                    </>
-                  )}
-                  {exercise.target_weight && (
-                    <span className="ml-1.5 px-3 py-1 rounded-xl bg-amber-500/20 text-amber-800 dark:text-amber-300 font-black border border-amber-500/40 text-sm sm:text-base flex items-center gap-1.5 shadow-sm">
-                      <Target className="w-4 h-4" />
-                      <span>{exercise.target_weight} kg</span>
-                    </span>
-                  )}
+          {/* 1. CARD UNIFICATA: TARGET + ULTIMA SEDUTA + NOTE DEL COACH */}
+          <div className="bg-[var(--color-panel)] border border-[var(--color-border)] rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
+            {/* Sezione A: Target Prescritto */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-xl bg-cyan-400/15 border border-cyan-400/35 text-cyan-500 dark:text-cyan-400 flex items-center justify-center shrink-0">
+                  {isCircuitMode ? <Zap className="w-5 h-5" /> : <Dumbbell className="w-5 h-5" />}
                 </div>
-              </div>
-            </div>
-
-            {/* Chips Intensità & Recupero */}
-            <div className="flex items-center gap-2.5 flex-wrap sm:justify-end pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200 dark:border-slate-700/60">
-              {exercise.rir_target && exercise.rir_target !== '-' && (
-                <div className="px-3.5 py-2 rounded-2xl bg-purple-500/15 text-purple-800 dark:text-purple-200 font-black border border-purple-500/40 text-xs sm:text-sm flex items-center gap-1.5 shadow-sm">
-                  <span className="text-xs font-black uppercase tracking-wider text-purple-700 dark:text-purple-300">Intensità:</span>
-                  <span>
-                    {exercise.rir_target.toUpperCase().includes('RIR') || exercise.rir_target.toUpperCase().includes('RPE')
-                      ? exercise.rir_target
-                      : `RIR ${exercise.rir_target}`}
+                <div className="min-w-0">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] block">
+                    {isCircuitMode ? 'Stazione circuito' : 'Target prescritto'}
                   </span>
-                </div>
-              )}
-
-              {isCircuitMode ? (
-                <div className="px-3.5 py-2 rounded-2xl bg-purple-500/15 text-purple-800 dark:text-purple-200 font-black border border-purple-500/40 font-mono text-xs sm:text-sm flex items-center gap-1.5 shadow-sm">
-                  <Clock className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-                  <span>Recupero: {restSecondsPlanned}s</span>
-                </div>
-              ) : exercise.rest_seconds ? (
-                <div className="px-3.5 py-2 rounded-2xl bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-black border border-emerald-500/40 font-mono text-xs sm:text-sm flex items-center gap-1.5 shadow-sm">
-                  <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                  <span>Recupero: {exercise.rest_seconds}s</span>
-                </div>
-              ) : null}
-            </div>
-          </div>
-
-          {/* 2. NOTE ESECUTIVE DEL COACH (Se presenti) */}
-          {cleanNotes && (
-            <div className="px-4 py-3.5 bg-amber-500/15 border-2 border-amber-500/40 rounded-2xl sm:rounded-3xl text-sm sm:text-base text-slate-900 dark:text-white flex items-start gap-3.5 shadow-md">
-              <FileText className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-              <div className="leading-relaxed">
-                <span className="font-black text-amber-700 dark:text-amber-400 uppercase tracking-wider text-xs block mb-0.5">Istruzioni Coach</span>
-                <span className="text-slate-800 dark:text-white font-medium">{cleanNotes}</span>
-              </div>
-            </div>
-          )}
-
-          {/* 3, 4, 5. DETTAGLI CARICHI & COMPILAZIONE MANUALE */}
-          {(!isCircuitMode || showManualInputs) && (
-            <>
-              {/* 3. BANNER PRE-COMPILAZIONE CARICHI STORICI */}
-          {previousHistory && displayedSets.length > 0 ? (
-            <div className="p-3.5 sm:p-4 rounded-2xl sm:rounded-3xl bg-[var(--color-panel)] border border-sky-500/40 flex flex-col gap-3 shadow-sm text-xs sm:text-sm">
-              {/* Se ci sono più sedute con Giorni/Protocolli diversi (es. Panca Giorno 1 MAV vs Panca Giorno 3), mostra switch rapido */}
-              {(() => {
-                const distinctDaySessions: Array<{ idx: number; label: string; date: string; isSelected: boolean }> = [];
-                const seenKeys = new Set<string>();
-                allPastSessions.forEach((sess, idx) => {
-                  const isMav = isRampingOrMavProtocol(sess.repsTarget, sess.exerciseNotes);
-                  const dayLabel = (sess.dayName || '').trim();
-                  const protoLabel = isMav
-                    ? 'MAV'
-                    : sess.repsTarget
-                    ? `${sess.setsPrescribed || sess.sets.length}×${sess.repsTarget}`
-                    : '';
-                  const combinedKey = `${dayLabel.toLowerCase()}_${protoLabel.toLowerCase()}`;
-                  if (dayLabel || protoLabel) {
-                    if (!seenKeys.has(combinedKey) && distinctDaySessions.length < 3) {
-                      seenKeys.add(combinedKey);
-                      const fullLabel = [dayLabel, protoLabel].filter(Boolean).join(' • ');
-                      distinctDaySessions.push({
-                        idx,
-                        label: fullLabel || `Seduta ${sess.formattedDate}`,
-                        date: sess.formattedDate,
-                        isSelected: activeHistorySession?.sessionDate === sess.sessionDate,
-                      });
-                    }
-                  }
-                });
-
-                if (distinctDaySessions.length <= 1) return null;
-
-                return (
-                  <div className="flex items-center gap-1.5 flex-wrap pb-2 border-b border-sky-500/20">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-sky-400 mr-1">
-                      Protocollo di riferimento:
-                    </span>
-                    {distinctDaySessions.map((item) => (
-                      <button
-                        key={item.idx}
-                        type="button"
-                        onClick={() => setSelectedSessionOverrideIdx(item.idx)}
-                        className={`px-2.5 py-1 rounded-xl text-[11px] font-black border transition-all cursor-pointer ${
-                          item.isSelected
-                            ? 'bg-sky-500/20 text-sky-300 border-sky-400/60 shadow-xs'
-                            : 'bg-[var(--color-surface)] text-[var(--color-text-muted)] border-[var(--color-border)] hover:text-white'
-                        }`}
-                      >
-                        {item.label} <span className="opacity-70 font-normal">({item.date})</span>
-                      </button>
-                    ))}
-                  </div>
-                );
-              })()}
-
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2 min-w-0 overflow-x-auto no-scrollbar py-0.5">
-                  <div className="flex items-center gap-1.5 text-sky-600 dark:text-sky-400 font-black uppercase tracking-wider text-xs shrink-0">
-                    <History className="w-4 h-4" />
-                    <span>Seduta {displayedDate}</span>
-                    {displayedDayName && (
-                      <span className="px-2 py-0.5 rounded-lg bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[10px] font-black">
-                        {displayedDayName}
+                  <div className="flex items-baseline gap-1.5 font-bold text-[var(--color-text)] flex-wrap">
+                    {isCircuitMode ? (
+                      <>
+                        <span className="text-xl sm:text-2xl font-black text-cyan-500 dark:text-cyan-400 font-mono">Giro {circuitRound}</span>
+                        <span className="text-xs font-bold text-[var(--color-text-muted)] uppercase">di {circuitTotalRounds} ·</span>
+                        <span className="text-xl sm:text-2xl font-black text-[var(--color-text)]">{workSecondsPlanned}s lavoro</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-2xl sm:text-3xl font-black text-cyan-500 dark:text-cyan-400 font-mono leading-none">{exercise.sets}</span>
+                        <span className="text-xs font-bold text-[var(--color-text-muted)] uppercase">serie ×</span>
+                        <span className="text-xl sm:text-2xl font-black text-[var(--color-text)] leading-none">{formattedTarget}</span>
+                      </>
+                    )}
+                    {exercise.target_weight && (
+                      <span className="ml-1 px-2.5 py-0.5 rounded-lg bg-amber-400/15 text-amber-700 dark:text-amber-300 font-black border border-amber-400/30 text-xs sm:text-sm inline-flex items-center gap-1">
+                        <Target className="w-3.5 h-3.5" />
+                        <span>{exercise.target_weight} kg</span>
                       </span>
                     )}
-                    <span>:</span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {displayedSets.map((s, idx) => (
-                      <span
-                        key={idx}
-                        className="bg-slate-100 dark:bg-[var(--color-surface)] px-2.5 py-1 rounded-xl border border-slate-300 dark:border-slate-700 font-mono text-xs sm:text-sm text-slate-900 dark:text-white shrink-0 font-bold"
-                      >
-                        <span className="text-slate-600 dark:text-slate-300 font-black">S{s.setNumber}:</span> {s.weightKg || 0}kg × {s.reps || 0}
+                </div>
+              </div>
+
+              {/* Chips Intensità & Recupero */}
+              <div className="flex items-center gap-2 flex-wrap sm:justify-end">
+                {exercise.rir_target && exercise.rir_target !== '-' && (
+                  <div className="px-3 py-1.5 rounded-xl bg-[var(--color-surface-strong)] text-[var(--color-text)] font-bold border border-[var(--color-border)] text-xs flex items-center gap-1.5">
+                    <span className="text-[var(--color-text-muted)] uppercase text-[10px]">Intensità</span>
+                    <span>
+                      {exercise.rir_target.toUpperCase().includes('RIR') || exercise.rir_target.toUpperCase().includes('RPE')
+                        ? exercise.rir_target
+                        : `RIR ${exercise.rir_target}`}
+                    </span>
+                  </div>
+                )}
+
+                {isCircuitMode ? (
+                  <div className="px-3 py-1.5 rounded-xl bg-[var(--color-surface-strong)] text-[var(--color-text)] font-bold border border-[var(--color-border)] font-mono text-xs flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-cyan-500 dark:text-cyan-400" />
+                    <span>Rec. {restSecondsPlanned}s</span>
+                  </div>
+                ) : exercise.rest_seconds ? (
+                  <div className="px-3 py-1.5 rounded-xl bg-[var(--color-surface-strong)] text-[var(--color-text)] font-bold border border-[var(--color-border)] font-mono text-xs flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-cyan-500 dark:text-cyan-400" />
+                    <span>Rec. {exercise.rest_seconds}s</span>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            {/* Sezione B: Ultima Seduta + Storico (solo in modalità manuale / non circuito compatto) */}
+            {(!isCircuitMode || showManualInputs) && (
+              previousHistory && displayedSets.length > 0 ? (
+                <div className="pt-3.5 border-t border-[var(--color-border)] space-y-3">
+                  <div className="flex items-center justify-between gap-2.5 flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                      <History className="w-4 h-4 text-amber-500 shrink-0" />
+                      <span className="font-black text-xs sm:text-sm text-[var(--color-text)]">
+                        Seduta {displayedDate}
                       </span>
+                      {displayedDayName && (
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--color-surface-strong)] text-[var(--color-text-muted)] border border-[var(--color-border)] text-[10px] font-bold uppercase tracking-wide">
+                          {displayedDayName}
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowHistoryModal(true)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-zinc-950 text-xs font-black transition-all active:scale-95 cursor-pointer shadow-sm shrink-0"
+                    >
+                      <span>Vedi tutti i carichi</span>
+                      <ChevronRight className="w-3.5 h-3.5 stroke-[2.75]" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                    {displayedSets.map((s, idx) => (
+                      <div
+                        key={idx}
+                        className="px-3 py-2.5 rounded-xl bg-[var(--color-surface-strong)] border border-[var(--color-border)] flex flex-col items-center justify-center text-center gap-0.5"
+                      >
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
+                          Serie {s.setNumber}
+                        </span>
+                        <span className="font-mono text-sm sm:text-base font-black text-[var(--color-text)] leading-tight">
+                          <span className="text-amber-700 dark:text-amber-400">{s.weightKg || 0} kg</span>
+                          <span className="text-[var(--color-text-muted)] font-semibold mx-1">×</span>
+                          <span>{s.reps || 0}</span>
+                        </span>
+                      </div>
                     ))}
                   </div>
                 </div>
+              ) : (() => {
+                const hasUnfilledTarget = Array.from({ length: totalSetsCount }).some((_, idx) => {
+                  const l = logs[idx];
+                  return !l || !l.reps || !l.reps.trim();
+                });
+                const hasTargetWeight = Boolean(exercise.target_weight && parseWeightToNumber(exercise.target_weight).weightKg > 0);
+                const showPrecompileButton = !isTimeBased || hasTargetWeight || hasUnfilledTarget;
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleCopyPreviousLoads()}
-                    className={`min-h-[44px] px-4 py-2 rounded-xl sm:rounded-2xl border text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer shrink-0 shadow-md ${
-                      justApplied
-                        ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                        : 'bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-slate-950 border-[var(--color-primary)]'
-                    }`}
-                  >
-                    <Zap className="w-4 h-4 fill-current" />
-                    <span>{justApplied ? 'Carichi Applicati ✓' : 'Applica Carichi Precedenti'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Note / Feedback che l'atleta aveva segnato la volta precedente */}
-              {(() => {
-                const pastNote = activeHistorySession?.notes || previousHistory.allPastSessions?.[0]?.notes;
-                if (!pastNote) return null;
                 return (
-                  <div className="pt-2 border-t border-sky-500/20 flex items-start gap-2 text-xs sm:text-sm text-sky-800 dark:text-sky-200/90 bg-sky-50 dark:bg-sky-950/30 p-2.5 rounded-xl border border-sky-500/25">
-                    <MessageSquare className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
-                    <div>
-                      <span className="font-bold text-sky-700 dark:text-sky-300 uppercase text-[10px] tracking-wider block mb-0.5">La tua nota scorsa seduta:</span>
-                      <span className="italic text-slate-800 dark:text-slate-200">"{pastNote}"</span>
+                  <div className="pt-3.5 border-t border-[var(--color-border)] flex items-center justify-between gap-2 text-xs text-[var(--color-text-muted)] flex-wrap">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <span>
+                        {isMavOrRamping
+                          ? 'Protocollo MAV / Ramping: inserisci i carichi progressivi serie dopo serie.'
+                          : 'Nessun carico registrato in precedenza per questo esercizio.'}
+                      </span>
                     </div>
+                    {showPrecompileButton && (
+                      <button
+                        type="button"
+                        onClick={handleApplyCoachTargets}
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
+                          justApplied
+                            ? 'bg-emerald-500 text-zinc-950 border-emerald-400'
+                            : 'bg-[var(--color-surface-strong)] hover:border-amber-400/50 text-[var(--color-text)] border-[var(--color-border)]'
+                        }`}
+                      >
+                        <Zap className={`w-3.5 h-3.5 ${justApplied ? 'text-zinc-950 fill-current' : 'text-amber-500'}`} />
+                        <span>{justApplied ? 'Target Applicato ✓' : isMavOrRamping ? 'Pre-compila Reps MAV' : 'Pre-compila Target'}</span>
+                      </button>
+                    )}
                   </div>
                 );
-              })()}
-            </div>
-          ) : (() => {
-            // Verifica se i campi delle serie hanno già un valore o se non c'è un carico prescritto su un esercizio isometrico/a tempo
-            const hasUnfilledTarget = Array.from({ length: totalSetsCount }).some((_, idx) => {
-              const l = logs[idx];
-              return !l || !l.reps || !l.reps.trim();
-            });
-            const hasTargetWeight = Boolean(exercise.target_weight && parseWeightToNumber(exercise.target_weight).weightKg > 0);
-            const showPrecompileButton = !isTimeBased || hasTargetWeight || hasUnfilledTarget;
+              })()
+            )}
 
-            return (
-              <div className="p-3.5 rounded-2xl bg-[var(--color-panel)] border border-slate-200 dark:border-slate-700/60 flex items-center justify-between gap-2 text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Sparkles className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
-                  <span className="truncate">
-                    {isMavOrRamping
-                      ? 'Protocollo MAV / Ramping: inserisci i carichi progressivi serie dopo serie.'
-                      : 'Nessun carico registrato in precedenza per questo esercizio.'}
+            {/* Sezione C: Note del Coach (integrate in modo armonioso sotto) */}
+            {cleanNotes && (
+              <div className="pt-3.5 border-t border-[var(--color-border)] flex items-start gap-2.5 text-sm">
+                <FileText className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                <div className="leading-relaxed min-w-0">
+                  <span className="font-bold text-amber-700 dark:text-amber-400 text-[10px] uppercase tracking-wider block mb-0.5">
+                    Note del Coach
                   </span>
+                  <span className="text-[var(--color-text)] font-medium">{cleanNotes}</span>
                 </div>
-                {showPrecompileButton && (
-                  <button
-                    type="button"
-                    onClick={handleApplyCoachTargets}
-                    className={`min-h-[40px] px-3.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shrink-0 shadow-sm ${
-                      justApplied
-                        ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                        : 'bg-slate-100 dark:bg-[var(--color-surface)] hover:bg-slate-200 dark:hover:bg-[var(--color-surface-strong)] text-slate-800 dark:text-white border-slate-300 dark:border-slate-700'
-                    }`}
-                  >
-                    <Zap className={`w-3.5 h-3.5 ${justApplied ? 'text-slate-950 fill-current' : 'text-amber-500 dark:text-amber-400'}`} />
-                    <span>{justApplied ? 'Target Applicato ✓' : isMavOrRamping ? 'Pre-compila Reps MAV' : 'Pre-compila Target'}</span>
-                  </button>
-                )}
               </div>
-            );
-          })()}
+            )}
+          </div>
+
+          {/* 2. COMPILAZIONE MANUALE SERIE */}
+          {(!isCircuitMode || showManualInputs) && (
+            <>
 
           {/* 4. COMPILAZIONE SERIE INTERATTIVA CON ACTIVE FOCUS */}
-          <div className="space-y-3 pt-2">
-            <div className="flex items-center justify-between px-1">
-              <h3 className="text-base sm:text-lg font-black uppercase tracking-wider text-slate-900 dark:text-white flex items-center gap-2.5">
-                <Dumbbell className="w-5 h-5 sm:w-6 sm:h-6 text-[var(--color-primary)]" />
-                <span>Esecuzione Serie</span>
-              </h3>
-              <span className="text-xs sm:text-sm font-mono font-bold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-xl border border-slate-300 dark:border-slate-700">
-                {completedCount}/{totalSetsCount} completate
-              </span>
-            </div>
-
-            {/* Header Colonne - Alto Contrasto & Testo Chiaro */}
-            <div className="grid grid-cols-12 gap-2 sm:gap-3 text-center text-xs sm:text-sm font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 px-1">
+          <div className="space-y-2.5 pt-1">
+            {/* Header Colonne - Compatto e Leggibile */}
+            <div className="grid grid-cols-12 gap-2 sm:gap-3 text-center text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] px-1">
               <div className="col-span-2">SET</div>
               <div className="col-span-3">{isTimeBased ? 'TEMPO' : 'REPS'}</div>
               <div className="col-span-3">KG</div>
@@ -1218,8 +1134,8 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
                 );
               })}
 
-              {/* Pulsante Aggiungi Serie Extra per l'atleta */}
-              {!isCircuitMode && onAddSet && (
+              {/* Pulsante Aggiungi Serie Extra per l'atleta (disponibile anche in modalità HIIT/Circuito) */}
+              {onAddSet && (
                 <div className="pt-2">
                   <button
                     type="button"
@@ -1252,13 +1168,13 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
         </div>
 
         {/* ── FOOTER FISSO: GERARCHIA CHIARA DEI COMANDI ── */}
-        <div className="bg-[var(--color-surface)]/95 backdrop-blur-xl border-t border-[var(--color-border)] p-4 sm:p-5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] flex items-center justify-between gap-3 shrink-0">
+        <div className="bg-[var(--color-surface)] border-t border-[var(--color-border)] p-3.5 sm:p-4 pb-[calc(0.875rem+env(safe-area-inset-bottom,0px))] flex items-center justify-between gap-2.5 sm:gap-3 shrink-0">
           {/* Tasto Precedente (Discreto / Icona) */}
           <button
             type="button"
             disabled={!hasPrev}
             onClick={onNavigatePrev}
-            className="min-w-[44px] min-h-[44px] px-3.5 sm:px-4 py-3 rounded-2xl bg-[var(--color-panel)] hover:bg-[var(--color-surface-strong)] disabled:opacity-25 disabled:pointer-events-none text-[var(--color-text-muted)] hover:text-white border border-[var(--color-border)] text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shrink-0 shadow-sm"
+            className="min-w-[44px] min-h-[44px] px-3.5 sm:px-4 py-2.5 rounded-xl bg-[var(--color-panel)] hover:bg-[var(--color-surface-strong)] disabled:opacity-25 disabled:pointer-events-none text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-[var(--color-border)] text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer shrink-0"
             title="Esercizio precedente"
             aria-label="Esercizio precedente"
           >
@@ -1270,22 +1186,22 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="flex-1 min-h-[44px] px-3 sm:px-4 py-3 rounded-2xl bg-transparent hover:bg-[var(--color-surface-strong)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-[var(--color-border)]/80 text-xs sm:text-sm font-bold transition-all text-center cursor-pointer truncate shadow-sm active:scale-95"
+            className="flex-1 min-h-[44px] px-3 sm:px-4 py-2.5 rounded-xl bg-transparent hover:bg-[var(--color-surface-strong)] text-[var(--color-text-muted)] hover:text-[var(--color-text)] border border-[var(--color-border)] text-xs sm:text-sm font-bold transition-all text-center cursor-pointer truncate active:scale-95"
             title="Salva ed esci"
           >
             Salva & Torna
           </button>
 
-          {/* Tasto Primario Dominante: Successivo o Fatto (Alto contrasto e visibilità) */}
+          {/* Tasto Primario Dominante: Successivo o Completa */}
           {hasNext ? (
             <button
               type="button"
               onClick={onNavigateNext}
-              className="min-w-[44px] min-h-[44px] px-5 sm:px-7 py-3 rounded-2xl bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-slate-950 text-xs sm:text-sm font-black flex items-center gap-2 transition-all active:scale-95 shadow-xl shadow-[var(--color-primary)]/25 cursor-pointer shrink-0"
+              className="min-w-[44px] min-h-[44px] px-5 sm:px-6 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-zinc-950 text-xs sm:text-sm font-black flex items-center gap-1.5 transition-all active:scale-95 shadow-sm cursor-pointer shrink-0"
               title="Passa al prossimo esercizio"
             >
               <span>Successivo</span>
-              <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5 stroke-[3]" />
+              <ChevronRight className="w-4 h-4 stroke-[3]" />
             </button>
           ) : (
             <button
@@ -1296,10 +1212,10 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
                   onFinishWorkout();
                 }
               }}
-              className="min-w-[44px] min-h-[44px] px-5 sm:px-7 py-3 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-black flex items-center gap-2 transition-all active:scale-95 shadow-xl shadow-emerald-500/25 cursor-pointer shrink-0"
+              className="min-w-[44px] min-h-[44px] px-5 sm:px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs sm:text-sm font-black flex items-center gap-1.5 transition-all active:scale-95 shadow-sm cursor-pointer shrink-0"
               title="Completa questo allenamento"
             >
-              <Check className="w-5 h-5 stroke-[3.5]" />
+              <Check className="w-4 h-4 stroke-[3]" />
               <span>Completa</span>
             </button>
           )}
@@ -1323,6 +1239,7 @@ export const ExerciseExecutionModal: React.FC<ExerciseExecutionModalProps> = ({
         onClose={() => setShowHistoryModal(false)}
         exerciseName={exercise.name}
         history={previousHistory}
+        currentWorkoutId={currentWorkoutId}
         onApplySessionLoads={(sessionEntry) => handleCopyPreviousLoads(sessionEntry.sets)}
       />
     </div>

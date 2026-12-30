@@ -23,6 +23,7 @@ import {
   LayoutGrid,
   Flame,
   History,
+  Gauge,
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { isPainFeedback } from '../../../utils/painAnalysis';
@@ -46,10 +47,12 @@ import {
 } from './AthleteWorkoutHistorySection';
 import { AthleteVolumeAnalyticsSection } from './AthleteVolumeAnalyticsSection';
 import { ExerciseStrengthAnalyticsCard } from './ExerciseStrengthAnalyticsCard';
+import { IntensityEffortDensityCard } from './IntensityEffortDensityCard';
+import { WorkDistributionCard } from './WorkDistributionCard';
 import { AthleteAdherenceBadge } from '../../../components/coach/AthleteAdherenceBadge';
 import { fetchAthleteAdherenceData, AdherenceScoreResult } from '../../../services/adherenceService';
 
-type AthleteAnalyticsTab = 'panoramica' | 'volume' | 'forza_logbook';
+type AthleteAnalyticsTab = 'panoramica' | 'volume' | 'intensita_lavoro' | 'forza_logbook';
 
 interface AthleteDetailReportViewProps {
   athleteReport: AthleteReportSummary;
@@ -673,6 +676,18 @@ export const AthleteDetailReportView: React.FC<AthleteDetailReportViewProps> = (
             </button>
             <button
               type="button"
+              onClick={() => setActiveAnalyticsTab('intensita_lavoro')}
+              className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+                activeAnalyticsTab === 'intensita_lavoro'
+                  ? 'bg-[var(--color-primary)] text-slate-950 shadow-md shadow-amber-500/20'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
+              }`}
+            >
+              <Gauge className="w-4 h-4" />
+              <span>Intensità, Effort &amp; Lavoro</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveAnalyticsTab('forza_logbook')}
               className={`px-4 py-2.5 rounded-xl text-xs font-black transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 activeAnalyticsTab === 'forza_logbook'
@@ -697,6 +712,30 @@ export const AthleteDetailReportView: React.FC<AthleteDetailReportViewProps> = (
               exerciseMetaMap={exerciseMetaMap}
               libraryExercises={libraryExercises}
             />
+          )}
+
+          {/* ═══ TAB: INTENSITÀ, EFFORT & DISTRIBUZIONE LAVORO ═══ */}
+          {activeAnalyticsTab === 'intensita_lavoro' && (
+            <div className="space-y-6">
+              <IntensityEffortDensityCard
+                athleteId={athleteReport.athleteId}
+                timeframe={timeframe}
+                currentRangeLabel={currentRangeLabel}
+                sessions={sessions}
+                logs={logs}
+                exerciseMetaMap={exerciseMetaMap}
+              />
+              <WorkDistributionCard
+                athleteId={athleteReport.athleteId}
+                activeWorkoutId={activeWorkoutId}
+                timeframe={timeframe}
+                currentRangeLabel={currentRangeLabel}
+                sessions={sessions}
+                logs={logs}
+                exerciseMetaMap={exerciseMetaMap}
+                libraryExercises={libraryExercises}
+              />
+            </div>
           )}
 
           {/* ═══ TAB: FORZA (e1RM) & LOGBOOK ═══ */}

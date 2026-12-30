@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { useMessages } from '../../context/MessagesContext';
 import { useAuth } from '../../context/AuthContext';
+import { useAthletes } from '../../context/AthletesContext';
 import { useToast } from '../../context/ToastContext';
 import { supabase } from '../../lib/supabase';
 import { uploadChatAttachment } from '../../lib/chatStorage';
@@ -25,6 +26,8 @@ import { TeamGroupChat } from '../../components/chat/TeamGroupChat';
 
 interface AthleteChatProps {
   onBack?: () => void;
+  previewAthleteId?: string;
+  isReadOnlyPreview?: boolean;
 }
 
 interface Attachment {
@@ -33,10 +36,21 @@ interface Attachment {
   type: 'image' | 'video' | 'file';
 }
 
-export const AthleteChat: React.FC<AthleteChatProps> = ({ onBack }) => {
+export const AthleteChat: React.FC<AthleteChatProps> = ({
+  onBack,
+  previewAthleteId,
+  isReadOnlyPreview = false,
+}) => {
   const { user } = useAuth();
+  const { athletes } = useAthletes();
   const { messages, sendMessage, loading, markAsRead, deleteMessage, editMessage } = useMessages();
-  const { showSuccess, showError } = useToast();
+  const { showSuccess, showError, showWarning } = useToast();
+
+  const isPreview = Boolean(isReadOnlyPreview && previewAthleteId && user && user.role !== 'athlete');
+  const previewAthlete = useMemo(
+    () => (isPreview && previewAthleteId ? athletes.find((a) => a.id === previewAthleteId) || null : null),
+    [isPreview, previewAthleteId, athletes]
+  );
 
   const [newMessage, setNewMessage] = useState('');
   const [isSending, setIsSending] = useState(false);
@@ -54,8 +68,13 @@ export const AthleteChat: React.FC<AthleteChatProps> = ({ onBack }) => {
   // ID dell'utente atleta (sia sessionUser.id che athleteId)
   const myIds = useMemo(() => {
     if (!user) return [];
+    if (isPreview) {
+      return [previewAthlete?.id, previewAthlete?.auth_user_id, previewAthleteId].filter(
+        Boolean
+      ) as string[];
+    }
     return [user.id, user.athleteId].filter(Boolean) as string[];
-  }, [user]);
+  }, [user, isPreview, previewAthlete, previewAthleteId]);
 
   // Messaggi filtrati coinvolgenti l'atleta
   const athleteMessages = useMemo(() => {
@@ -118,12 +137,13 @@ export const AthleteChat: React.FC<AthleteChatProps> = ({ onBack }) => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [athleteMessages, isCoachTyping]);
 
-  // Segna come letti i messaggi ricevuti dal coach
+  // Segna come letti i messaggi ricevuti dal coach (bloccato in anteprima Coach!)
   useEffect(() => {
+    if (isPreview) return;
     if (coachId && coachId !== 'demo-local') {
       markAsRead(coachId);
     }
-  }, [athleteMessages, coachId, markAsRead]);
+  }, [athleteMessages, coachId, markAsRead, isPreview]);
 
   // Calcolo dell'ULTIMO messaggio per verificare il vincolo di modifica/eliminazione
   const lastMessage = athleteMessages[athleteMessages.length - 1];
@@ -168,6 +188,10 @@ export const AthleteChat: React.FC<AthleteChatProps> = ({ onBack }) => {
   // Invio / Salva Messaggio (o Salva Modifica)
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (isPreview) {
+      showWarning('Modalità Anteprima (Sola Lettura)', 'Non puoi inviare o modificare messaggi al posto del cliente.');
+      return;
+    }
     const textToSend = newMessage.trim();
 
     if ((!textToSend && !attachment) || !user || isSending) return;
@@ -397,7 +421,13 @@ export const AthleteChat: React.FC<AthleteChatProps> = ({ onBack }) => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => deleteMessage(msg.id)}
+                          onClick={() => {
+                            if (isPreview) {
+                              showWarning('Modalità Anteprima (Sola Lettura)', 'Non puoi eliminare messaggi del cliente.');
+                              return;
+                            }
+                            deleteMessage(msg.id);
+                          }}
                           className="p-1.5 text-[var(--color-text-muted)] hover:text-rose-500 hover:bg-[var(--color-panel)] rounded-xl transition-colors cursor-pointer"
                           title="Elimina ultimo messaggio"
                         >

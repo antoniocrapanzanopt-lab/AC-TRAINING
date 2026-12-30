@@ -174,7 +174,7 @@ export const FloatingChatWidget: React.FC = () => {
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
-          className="fixed bottom-6 right-6 w-14 h-14 rounded-full bg-[var(--color-primary)] text-black flex items-center justify-center shadow-[0_0_20px_rgba(234,179,8,0.3)] hover:scale-105 transition-all z-50 group cursor-pointer"
+          className="fixed bottom-6 right-6 w-14 h-14 rounded-full bg-[var(--color-primary)] text-black flex items-center justify-center shadow-[0_0_20px_rgba(234,179,8,0.3)] hover:scale-105 transition-all z-30 group cursor-pointer"
         >
           <MessageSquare className="w-6 h-6" />
           {totalUnread > 0 && (

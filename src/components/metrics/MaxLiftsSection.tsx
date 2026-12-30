@@ -25,15 +25,79 @@ import { useMetrics } from '../../context/MetricsContext';
 import { useExercises } from '../../context/ExercisesContext';
 import { useToast } from '../../context/ToastContext';
 
-export const DEFAULT_FUNDAMENTAL_EXERCISES = [
-  'Squat',
-  'Panca Piana',
-  'Stacco da Terra',
-  'Rematore Bilanciere',
-  'Military Press',
-  'Dips',
-  'Trazioni'
+export interface CoreLiftDefinition {
+  id: string;
+  label: string;
+  matcher: (normalizedName: string) => boolean;
+}
+
+const normalizeLiftName = (raw: string): string =>
+  raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
+export const CORE_1RM_LIFTS: CoreLiftDefinition[] = [
+  {
+    id: 'panca_piana',
+    label: 'Panca piana',
+    matcher: (n) => n.includes('panca piana') && !n.includes('manubr') && !n.includes('multipower') && !n.includes('croci'),
+  },
+  {
+    id: 'squat',
+    label: 'Squat',
+    matcher: (n) =>
+      n.includes('squat') &&
+      !n.includes('bulgar') &&
+      !n.includes('hack') &&
+      !n.includes('sissy') &&
+      !n.includes('split') &&
+      !n.includes('jump') &&
+      !n.includes('manubr') &&
+      !n.includes('goblet'),
+  },
+  {
+    id: 'stacco',
+    label: 'Stacco',
+    matcher: (n) =>
+      (n.includes('stacco') || n.includes('deadlift')) &&
+      !n.includes('rumeno') &&
+      !n.includes('rdl') &&
+      !n.includes('manubr') &&
+      !n.includes('tes') &&
+      !n.includes('gambe tese'),
+  },
+  {
+    id: 'rematore',
+    label: 'Rematore',
+    matcher: (n) => n.includes('rematore') && !n.includes('manubr') && !n.includes('cavi') && !n.includes('macchina'),
+  },
+  {
+    id: 'dips',
+    label: 'Dips',
+    matcher: (n) => n.includes('dip') && !n.includes('panca') && !n.includes('tricipiti su panca'),
+  },
+  {
+    id: 'curl_bilanciere',
+    label: 'Curl bilanciere',
+    matcher: (n) => n.includes('curl') && (n.includes('bilanciere') || n.includes('ez')) && !n.includes('panca scott'),
+  },
+  {
+    id: 'trazioni',
+    label: 'Trazioni',
+    matcher: (n) => n.includes('trazioni') || n.includes('pull up') || n.includes('pull-up') || n.includes('chin up') || n.includes('chin-up'),
+  },
 ];
+
+export function matchCore1RMLift(exerciseName?: string | null): CoreLiftDefinition | null {
+  if (!exerciseName) return null;
+  const norm = normalizeLiftName(exerciseName);
+  if (!norm) return null;
+  return CORE_1RM_LIFTS.find((def) => def.matcher(norm)) || null;
+}
+
+export const DEFAULT_FUNDAMENTAL_EXERCISES = CORE_1RM_LIFTS.map((l) => l.label);
 
 interface MaxLiftsSectionProps {
   athleteId: string;
@@ -54,7 +118,7 @@ export const MaxLiftsSection: React.FC<MaxLiftsSectionProps> = ({
   const [expandedExercise, setExpandedExercise] = useState<string | null>(null);
 
   // Form State
-  const [selectedExerciseOption, setSelectedExerciseOption] = useState<string>('Squat');
+  const [selectedExerciseOption, setSelectedExerciseOption] = useState<string>('Panca piana');
   const [customExerciseName, setCustomExerciseName] = useState<string>('');
   const [liftForm, setLiftForm] = useState({
     date: new Date().toISOString().slice(0, 10),
@@ -64,41 +128,52 @@ export const MaxLiftsSection: React.FC<MaxLiftsSectionProps> = ({
     notes: '',
   });
 
-  // Elenco Esercizi: Per l'atleta solo i 7 Fondamentali (più eventuali storici già salvati), per il Coach l'intero DB
-  const availableExercisesList = useMemo(() => {
-    const set = new Set<string>(DEFAULT_FUNDAMENTAL_EXERCISES);
+  // Risolve i 7 esercizi 1RM usando i riferimenti reali dalla Libreria Esercizi quando presenti
+  const resolvedCoreExercises = useMemo(() => {
+    return CORE_1RM_LIFTS.map((def) => {
+      const matchedLib = exercises.find((ex) => def.matcher(normalizeLiftName(ex.name || '')));
+      return {
+        id: def.id,
+        label: def.label,
+        libraryName: matchedLib?.name?.trim() || def.label,
+      };
+    });
+  }, [exercises]);
 
-    // Se è il Coach, aggiunge l'intero DB esercizi
-    if (isCoachView) {
-      exercises.forEach(ex => {
-        if (ex.name) set.add(ex.name.trim());
-      });
+  // Elenco Esercizi nel selettore: per l'atleta SOLO i 7 fondamentali (agganciati alla libreria), per il Coach l'intero DB
+  const availableExercisesList = useMemo(() => {
+    if (!isCoachView) {
+      return resolvedCoreExercises.map((item) => item.libraryName);
     }
 
-    // Includiamo sempre gli esercizi in cui l'atleta ha già uno storico per non nasconderli
+    const set = new Set<string>(resolvedCoreExercises.map((item) => item.libraryName));
+    exercises.forEach((ex) => {
+      if (ex.name) set.add(ex.name.trim());
+    });
     maxLifts
-      .filter(l => String(l.athlete_id) === String(athleteId))
-      .forEach(l => {
+      .filter((l) => String(l.athlete_id) === String(athleteId))
+      .forEach((l) => {
         if (l.exercise_name) set.add(l.exercise_name.trim());
       });
 
     return Array.from(set);
-  }, [exercises, maxLifts, athleteId, isCoachView]);
+  }, [exercises, maxLifts, athleteId, isCoachView, resolvedCoreExercises]);
 
-  // Massimali filtrati per questo atleta
+  // Massimali filtrati per questo atleta (in vista atleta solo i 7 fondamentali)
   const athleteMaxLifts = useMemo(() => {
     return maxLifts
-      .filter(l => String(l.athlete_id) === String(athleteId))
+      .filter((l) => String(l.athlete_id) === String(athleteId))
+      .filter((l) => isCoachView || Boolean(matchCore1RMLift(l.exercise_name)))
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [maxLifts, athleteId]);
+  }, [maxLifts, athleteId, isCoachView]);
 
   // Massimali raggruppati per Esercizio con il Top PR
   const exercisesSummary = useMemo(() => {
     const map = new Map<string, { topLift: AthleteMaxLift; count: number; history: AthleteMaxLift[] }>();
 
-    athleteMaxLifts.forEach(lift => {
-      const nameKey = lift.exercise_name.trim();
-      const lowerKey = nameKey.toLowerCase();
+    athleteMaxLifts.forEach((lift) => {
+      const coreDef = !isCoachView ? matchCore1RMLift(lift.exercise_name) : null;
+      const lowerKey = coreDef ? `core_${coreDef.id}` : lift.exercise_name.trim().toLowerCase();
       const existing = map.get(lowerKey);
 
       if (!existing) {
@@ -113,7 +188,7 @@ export const MaxLiftsSection: React.FC<MaxLiftsSectionProps> = ({
     });
 
     return Array.from(map.values()).sort((a, b) => b.topLift.calculated_1rm - a.topLift.calculated_1rm);
-  }, [athleteMaxLifts]);
+  }, [athleteMaxLifts, isCoachView]);
 
   // Calcolo 1RM stimato in tempo reale nel form
   const liveCalculated1RM = useMemo(() => {

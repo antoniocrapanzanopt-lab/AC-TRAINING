@@ -2,11 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   LayoutDashboard,
   Users,
-  Package,
-  CreditCard,
   Euro,
-  Clock,
-  RefreshCw,
   Activity,
   FileText,
   Send,
@@ -17,7 +13,6 @@ import {
   BookOpen,
   TrendingUp,
   History,
-  MessageCircle,
   ChevronDown,
   Flame,
   Brain,
@@ -104,11 +99,7 @@ const menuSections: MenuSection[] = [
       iconText: 'text-emerald-400',
     },
     items: [
-      { id: 'pacchetti', label: 'Pacchetti', icon: Package },
-      { id: 'abbonamenti', label: 'Abbonamenti', icon: CreditCard },
-      { id: 'pagamenti', label: 'Pagamenti', icon: Euro },
-      { id: 'scadenze', label: 'Scadenze', icon: Clock },
-      { id: 'rinnovi', label: 'Rinnovi', icon: RefreshCw },
+      { id: 'business', label: 'Business', icon: Euro },
     ],
   },
   {
@@ -125,7 +116,6 @@ const menuSections: MenuSection[] = [
     items: [
       { id: 'notifiche', label: 'Centro Notifiche', icon: Bell },
       { id: 'comunicazioni', label: 'Comunicazioni', icon: Send },
-      { id: 'messaggi', label: 'Chat Atleti', icon: MessageCircle },
     ],
   },
   {

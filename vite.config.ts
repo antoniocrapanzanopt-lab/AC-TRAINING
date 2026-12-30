@@ -62,9 +62,28 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
+      onwarn(warning, warn) {
+        if (
+          warning.code === 'EVAL' &&
+          typeof warning.id === 'string' &&
+          warning.id.replace(/\\/g, '/').includes('node_modules/pdfjs-dist/')
+        ) {
+          return;
+        }
+        warn(warning);
+      },
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
+            if (id.includes('react-dom') || id.includes('/react/') || id.includes('\\react\\') || id.includes('scheduler')) {
+              return 'react-vendor';
+            }
+            if (id.includes('pdfjs-dist')) {
+              return 'pdf';
+            }
+            if (id.includes('jspdf') || id.includes('html2canvas') || id.includes('xlsx')) {
+              return 'export-libs';
+            }
             if (id.includes('recharts') || id.includes('d3-')) {
               return 'charts';
             }

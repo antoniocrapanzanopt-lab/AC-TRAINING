@@ -1,8 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Menu, X, User, ChevronDown, LogOut, Settings as SettingsIcon, Camera } from 'lucide-react';
+import { Menu, X, User, ChevronDown, LogOut, Settings as SettingsIcon, Camera, Eye } from 'lucide-react';
 import { NavigationTab } from '../../types';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
+import { useAthletes } from '../../context/AthletesContext';
+import { useCoachPreview } from '../../context/CoachPreviewContext';
 import { useToast } from '../../context/ToastContext';
 import { LogoUploadModal } from './LogoUploadModal';
 import { NotificationBell } from '../notifications/NotificationBell';
@@ -22,6 +24,8 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const { ownerProfile } = useApp();
   const { user, logout } = useAuth();
+  const { athletes } = useAthletes();
+  const { canUseCoachPreview, enterPreview } = useCoachPreview();
   const { showInfo } = useToast();
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotificationsPanelOpen, setIsNotificationsPanelOpen] = useState(false);
@@ -148,6 +152,25 @@ export const Header: React.FC<HeaderProps> = ({
               <p className="text-xs font-bold text-white">{user?.name || ownerProfile?.fullName}</p>
               <p className="text-[11px] text-slate-400 truncate">{user?.email || ownerProfile?.email}</p>
             </div>
+            {canUseCoachPreview && (
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultAthlete =
+                    athletes.find((a) => a.status === 'active') || athletes[0];
+                  setIsUserMenuOpen(false);
+                  if (!defaultAthlete) {
+                    showInfo('Nessun atleta presente', 'Aggiungi almeno un atleta per aprire l’anteprima.');
+                    return;
+                  }
+                  enterPreview(defaultAthlete.id);
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-bold text-amber-300 hover:bg-amber-500/15 transition-colors mb-1 cursor-pointer"
+              >
+                <Eye className="w-4 h-4 text-amber-400" />
+                <span>Anteprima Portale Atleta</span>
+              </button>
+            )}
             <button
               onClick={() => {
                 onTabChange('impostazioni');

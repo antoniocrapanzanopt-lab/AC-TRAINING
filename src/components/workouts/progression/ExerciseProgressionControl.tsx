@@ -142,11 +142,11 @@ export const ExerciseProgressionControl: React.FC<ExerciseProgressionControlProp
               <TrendingUp className="w-3 h-3" />
             </div>
             <div>
-              <span className="text-[11px] font-bold text-slate-300 block">
-                ✏️ Parametri Manuali Fissi
+              <span className="text-[11px] font-bold text-slate-200 block">
+                Nessuna progressione attiva
               </span>
-              <span className="text-[10px] text-slate-500">
-                I target inseriti restano fissi a meno che non applichi un modello di progressione.
+              <span className="text-[10px] text-slate-400">
+                Scegli come far crescere carico, ripetizioni o serie di settimana in settimana.
               </span>
             </div>
           </div>
@@ -178,7 +178,7 @@ export const ExerciseProgressionControl: React.FC<ExerciseProgressionControlProp
                   <Sparkles className="w-4 h-4 text-purple-400 shrink-0" />
                   <div>
                     <span className="block font-bold">Chiedi ad IA</span>
-                    <span className="text-[10px] text-purple-300/70 font-normal">Genera progressione intelligente</span>
+                    <span className="text-[10px] text-purple-300/70 font-normal">Crea il piano settimanale in automatico</span>
                   </div>
                 </button>
 
@@ -193,7 +193,7 @@ export const ExerciseProgressionControl: React.FC<ExerciseProgressionControlProp
                   <Layers className="w-4 h-4 text-amber-400 shrink-0" />
                   <div>
                     <span className="block font-bold">Scegli Modello</span>
-                    <span className="text-[10px] text-amber-300/70 font-normal">Libreria modelli predefiniti</span>
+                    <span className="text-[10px] text-amber-300/70 font-normal">Usa uno schema già pronto</span>
                   </div>
                 </button>
 
@@ -208,7 +208,7 @@ export const ExerciseProgressionControl: React.FC<ExerciseProgressionControlProp
                   <Sliders className="w-4 h-4 text-slate-400 shrink-0" />
                   <div>
                     <span className="block font-bold">Regola Manuale</span>
-                    <span className="text-[10px] text-slate-400 font-normal">Crea regola personalizzata</span>
+                    <span className="text-[10px] text-slate-400 font-normal">Imposta passo di aumento personalizzato</span>
                   </div>
                 </button>
               </div>

@@ -33,6 +33,11 @@ export const MessagesProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Load initial messages & setup Realtime
   useEffect(() => {
+    // Modulo Chat temporaneamente disabilitato: evita query pesanti select('*') e sottoscrizione realtime all'avvio
+    setMessages([]);
+    setLoading(false);
+    return;
+
     if (!userId) {
       setMessages([]);
       setLoading(false);

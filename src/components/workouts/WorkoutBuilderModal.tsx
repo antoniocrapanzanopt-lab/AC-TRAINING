@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Plus, Save, Trash2, X, GripVertical, Sliders, Clock, Sparkles, Pencil, Loader2, Info, Dumbbell, Calendar, Copy, Repeat, ArrowLeft, Zap, FileText, Activity, Compass, ArrowRight, Target, RotateCcw, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, Flame, TrendingUp, User, Link2, Unlink2, Layers, AlertTriangle, FastForward, ChevronDown } from 'lucide-react';
-import { generateAISmartSuggestions, CoPilotActionableSuggestion } from '../../lib/ai/workoutGenerator';
+import { Plus, Save, Trash2, X, GripVertical, Sliders, Clock, Sparkles, Pencil, Loader2, Info, Dumbbell, Calendar, Copy, Repeat, ArrowLeft, Zap, FileText, Activity, Compass, ArrowRight, Target, RotateCcw, ChevronLeft, ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, Flame, TrendingUp, ArrowLeftRight, Link2, Unlink2, Layers, AlertTriangle, FastForward, ChevronDown } from 'lucide-react';
 import { WorkoutTemplate, WorkoutExercise } from '../../types/workout';
 import { useWorkouts } from '../../context/WorkoutsContext';
 import { useExercises } from '../../context/ExercisesContext';
@@ -16,9 +15,7 @@ import { getAthleteWorkoutProgress } from '../../services/workoutProgressService
 import { ExerciseProgressionControl } from './progression/ExerciseProgressionControl';
 import { generateWeeklyBlockProjection } from '../../lib/progression/progressionEngine';
 import { MuscleVolumeSummary } from './MuscleVolumeSummary';
-import { AIVolumeCoach } from './AIVolumeCoach';
 import { calculateMuscleVolumeSummary } from '../../utils/muscleVolumeCalculator';
-import { analyzeVolumeWithAI, ActionPayload } from '../../utils/aiVolumeCoach';
 import { extractErrorMessage } from '../../utils/errorUtils';
 
 // Helper di formattazione e parsing per i tempi di recupero (REC)
@@ -348,29 +345,8 @@ export const WorkoutBuilderModal: React.FC<WorkoutBuilderModalProps> = ({ athlet
   const [activeDay, setActiveDay] = useState<string>('Giorno A');
   const [daysList, setDaysList] = useState<string[]>(['Giorno A', 'Giorno B']);
 
-  // Opzione: Propagazione automatica di ogni modifica alle settimane successive
-  const [autoPropagateToFutureWeeks, setAutoPropagateToFutureWeeks] = useState<boolean>(() => {
-    return localStorage.getItem('builder_auto_propagate_future_weeks') === 'true';
-  });
-
-  const toggleAutoPropagate = () => {
-    setAutoPropagateToFutureWeeks((prev) => {
-      const next = !prev;
-      localStorage.setItem('builder_auto_propagate_future_weeks', String(next));
-      if (next) {
-        showSuccess(
-          'Sincronizzazione Attiva ⚡',
-          'Ogni modifica applicata a un esercizio in questa settimana si rifletterà in automatico nelle settimane successive.'
-        );
-      } else {
-        showInfo(
-          'Sincronizzazione Disattivata',
-          'Le modifiche agli esercizi influenzeranno solo la settimana corrente.'
-        );
-      }
-      return next;
-    });
-  };
+  // Propagazione automatica disabilitata: ogni modifica si applica SOLO alla settimana corrente
+  const autoPropagateToFutureWeeks = false;
 
   // Registro e stato di ripristino per i giorni eliminati accidentalmente
   const [deletedDaysHistory, setDeletedDaysHistory] = useState<DeletedDayRecord[]>([]);
@@ -387,6 +363,146 @@ export const WorkoutBuilderModal: React.FC<WorkoutBuilderModalProps> = ({ athlet
     exCountActiveWeek: number;
     exCountAllWeeks: number;
   } | null>(null);
+
+  // Modale esplicito "Copia in…" (giorno o intera settimana verso settimane selezionate)
+  const [copyToModal, setCopyToModal] = useState<{
+    open: boolean;
+    mode: 'day' | 'week';
+    targetWeeks: number[];
+    replaceExisting: boolean;
+  }>({
+    open: false,
+    mode: 'day',
+    targetWeeks: [],
+    replaceExisting: true,
+  });
+
+  const openCopyToModal = (mode: 'day' | 'week') => {
+    const defaultTargets = activeWeek < totalWeeks ? [activeWeek + 1] : [];
+    setCopyToModal({
+      open: true,
+      mode,
+      targetWeeks: defaultTargets,
+      replaceExisting: true,
+    });
+  };
+
+  const toggleCopyTargetWeek = (weekNum: number) => {
+    setCopyToModal((prev) => {
+      const exists = prev.targetWeeks.includes(weekNum);
+      const next = exists
+        ? prev.targetWeeks.filter((w) => w !== weekNum)
+        : [...prev.targetWeeks, weekNum].sort((a, b) => a - b);
+      return { ...prev, targetWeeks: next };
+    });
+  };
+
+  const setQuickCopyTargets = (kind: 'next' | 'all_future' | 'clear') => {
+    setCopyToModal((prev) => {
+      if (kind === 'next') {
+        return { ...prev, targetWeeks: activeWeek < totalWeeks ? [activeWeek + 1] : [] };
+      }
+      if (kind === 'all_future') {
+        const futures: number[] = [];
+        for (let w = activeWeek + 1; w <= totalWeeks; w += 1) {
+          futures.push(w);
+        }
+        return { ...prev, targetWeeks: futures };
+      }
+      return { ...prev, targetWeeks: [] };
+    });
+  };
+
+  const handleConfirmCopyTo = () => {
+    const targets = Array.from(new Set(copyToModal.targetWeeks))
+      .filter((w) => w !== activeWeek && w >= 1 && w <= totalWeeks)
+      .sort((a, b) => a - b);
+
+    if (targets.length === 0) {
+      showError('Seleziona almeno una settimana di destinazione.');
+      return;
+    }
+
+    const activeDayNorm = activeDay.trim().toLowerCase();
+    const isDayMode = copyToModal.mode === 'day';
+
+    const sourceExercises = exercises.filter((ex) => {
+      if ((ex.week_number || 1) !== activeWeek) return false;
+      if (!isDayMode) return true;
+      return (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDayNorm;
+    });
+
+    if (sourceExercises.length === 0) {
+      showError(
+        'Nessun esercizio da copiare',
+        isDayMode
+          ? `"${activeDay}" nella Settimana ${activeWeek} è vuoto.`
+          : `La Settimana ${activeWeek} è vuota.`
+      );
+      return;
+    }
+
+    const targetWeekSet = new Set(targets);
+    const now = Date.now();
+
+    const clonedExercises: Partial<WorkoutExercise>[] = [];
+    for (const w of targets) {
+      const groupTagMap = new Map<string, string>();
+      let groupSeq = 1;
+
+      sourceExercises.forEach((ex, idx) => {
+        let nextGroupTag: string | undefined = undefined;
+        if (ex.group_tag) {
+          const existing = groupTagMap.get(ex.group_tag);
+          if (existing) {
+            nextGroupTag = existing;
+          } else {
+            const freshTag = `ss-${now}-${w}-${groupSeq}`;
+            groupSeq += 1;
+            groupTagMap.set(ex.group_tag, freshTag);
+            nextGroupTag = freshTag;
+          }
+        }
+
+        const { cleanNotes } = extractGroupTagFromNotes(ex.notes);
+        const notesToCopy = cleanNotes.trim() || undefined;
+
+        clonedExercises.push({
+          ...ex,
+          id: `copy-${w}-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          week_number: w,
+          group_tag: nextGroupTag,
+          notes: notesToCopy,
+        });
+      });
+    }
+
+    setExercises((prev) => {
+      let base: Partial<WorkoutExercise>[];
+      if (copyToModal.replaceExisting) {
+        base = prev.filter((ex) => {
+          const w = ex.week_number || 1;
+          if (!targetWeekSet.has(w)) return true;
+          const matchesDay = !isDayMode || (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDayNorm;
+          if (!matchesDay) return true;
+          if (ex.id) explicitlyDeletedExerciseIdsRef.current.add(ex.id);
+          return false;
+        });
+      } else {
+        base = prev;
+      }
+
+      return syncOrderIndices([...base, ...clonedExercises]);
+    });
+
+    const targetLabel = targets.map((w) => `Sett. ${w}`).join(', ');
+    showSuccess(
+      isDayMode ? `"${activeDay}" copiato` : `Settimana ${activeWeek} copiata`,
+      `${copyToModal.replaceExisting ? 'Sostituito in' : 'Aggiunto in coda a'} ${targetLabel} (${clonedExercises.length} es.)`
+    );
+
+    setCopyToModal((prev) => ({ ...prev, open: false }));
+  };
 
   const moveDay = (fromIndex: number, toIndex: number) => {
     if (fromIndex < 0 || fromIndex >= daysList.length || toIndex < 0 || toIndex >= daysList.length || fromIndex === toIndex) {
@@ -523,34 +639,6 @@ export const WorkoutBuilderModal: React.FC<WorkoutBuilderModalProps> = ({ athlet
     );
   };
 
-  const invertExercisesOrderInDay = () => {
-    const dayIndices: number[] = [];
-    exercises.forEach((ex, idx) => {
-      if (
-        (ex.week_number || 1) === activeWeek && 
-        (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDay.trim().toLowerCase()
-      ) {
-        dayIndices.push(idx);
-      }
-    });
-
-    if (dayIndices.length < 2) {
-      showError('Servono almeno 2 esercizi per invertire l\'ordine.');
-      return;
-    }
-
-    setExercises((prev) => {
-      const next = [...prev];
-      const reversed = dayIndices.map((idx) => prev[idx]).reverse();
-      dayIndices.forEach((targetIdx, i) => {
-        next[targetIdx] = reversed[i];
-      });
-      return syncOrderIndices(next);
-    });
-
-    showSuccess('Ordine Invertito', `Invertita la sequenza dei ${dayIndices.length} esercizi in "${activeDay}".`);
-  };
-
   // ─── GESTIONE SUPER SERIE & CIRCUITI ───
   const linkWithNextExercise = (globalIndex: number) => {
     const currentEx = exercises[globalIndex];
@@ -580,30 +668,9 @@ export const WorkoutBuilderModal: React.FC<WorkoutBuilderModalProps> = ({ athlet
     const targetGroupTag = currentEx.group_tag || nextEx.group_tag || `ss-${Date.now()}`;
 
     setExercises((prev) => {
-      let next = [...prev];
+      const next = [...prev];
       next[globalIndex] = { ...next[globalIndex], group_tag: targetGroupTag };
       next[nextGlobalIndex] = { ...next[nextGlobalIndex], group_tag: targetGroupTag };
-
-      // Propaga automaticamente la creazione della Super Serie / Jump Set anche alle altre settimane dello stesso giorno
-      if (totalWeeks > 1) {
-        for (let w = 1; w <= totalWeeks; w++) {
-          if (w === currentWeek) continue;
-          const wDayIndices = next.reduce<number[]>((acc, e, i) => {
-            if ((e.week_number || 1) === w && (e.day_name || 'Giorno A').trim().toLowerCase() === currentDayClean) {
-              acc.push(i);
-            }
-            return acc;
-          }, []);
-          if (posInDay < wDayIndices.length - 1) {
-            const wCurrIdx = wDayIndices[posInDay];
-            const wNextIdx = wDayIndices[posInDay + 1];
-            const wTag = `${targetGroupTag}-w${w}`;
-            next[wCurrIdx] = { ...next[wCurrIdx], group_tag: wTag };
-            next[wNextIdx] = { ...next[wNextIdx], group_tag: wTag };
-          }
-        }
-      }
-
       return next;
     });
 
@@ -651,66 +718,21 @@ export const WorkoutBuilderModal: React.FC<WorkoutBuilderModalProps> = ({ athlet
         });
       }
 
-      // Propaga lo scollegamento anche alle altre settimane dello stesso giorno
-      if (totalWeeks > 1) {
-        const dayIndices = prev.reduce<number[]>((acc, e, i) => {
-          if ((e.week_number || 1) === currentWeek && (e.day_name || 'Giorno A').trim().toLowerCase() === currentDayClean) {
-            acc.push(i);
-          }
-          return acc;
-        }, []);
-        const posInDay = dayIndices.indexOf(globalIndex);
-        if (posInDay !== -1) {
-          for (let w = 1; w <= totalWeeks; w++) {
-            if (w === currentWeek) continue;
-            const wDayIndices = next.reduce<number[]>((acc, e, i) => {
-              if ((e.week_number || 1) === w && (e.day_name || 'Giorno A').trim().toLowerCase() === currentDayClean) {
-                acc.push(i);
-              }
-              return acc;
-            }, []);
-            if (posInDay < wDayIndices.length) {
-              const wTargetIdx = wDayIndices[posInDay];
-              const wGroupTag = next[wTargetIdx]?.group_tag;
-              if (wGroupTag) {
-                next[wTargetIdx] = { ...next[wTargetIdx], group_tag: undefined };
-                const wRem = next.filter(
-                  (e) =>
-                    (e.week_number || 1) === w &&
-                    (e.day_name || 'Giorno A').trim().toLowerCase() === currentDayClean &&
-                    e.group_tag === wGroupTag
-                );
-                if (wRem.length <= 1) {
-                  next = next.map((e) => {
-                    if (
-                      (e.week_number || 1) === w &&
-                      (e.day_name || 'Giorno A').trim().toLowerCase() === currentDayClean &&
-                      e.group_tag === wGroupTag
-                    ) {
-                      return { ...e, group_tag: undefined };
-                    }
-                    return e;
-                  });
-                }
-              }
-            }
-          }
-        }
-      }
-
       return next;
     });
 
-    showSuccess("Esercizio Scollegato", "L'esercizio è tornato singolo.");
+    showSuccess("Esercizio Scollegato", "L'esercizio è tornato singolo in questa settimana.");
   };
 
   const unlinkEntireGroup = (groupTag?: string) => {
     if (!groupTag) return;
+    const currentDayClean = activeDay.trim().toLowerCase();
+
     setExercises((prev) =>
       prev.map((ex) => {
         if (
           (ex.week_number || 1) === activeWeek &&
-          (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDay.trim().toLowerCase() &&
+          (ex.day_name || 'Giorno A').trim().toLowerCase() === currentDayClean &&
           ex.group_tag === groupTag
         ) {
           return { ...ex, group_tag: undefined };
@@ -718,7 +740,13 @@ export const WorkoutBuilderModal: React.FC<WorkoutBuilderModalProps> = ({ athlet
         return ex;
       })
     );
-    showSuccess("Gruppo Scollegato", "Tutti gli esercizi del gruppo sono ora indipendenti.");
+
+    showSuccess(
+      "Gruppo Scollegato",
+      totalWeeks > 1
+        ? "Tutti gli esercizi del gruppo sono ora indipendenti in tutte le settimane."
+        : "Tutti gli esercizi del gruppo sono ora indipendenti."
+    );
   };
 
   interface OriginalWorkoutSnapshot {
@@ -744,7 +772,6 @@ export const WorkoutBuilderModal: React.FC<WorkoutBuilderModalProps> = ({ athlet
       { name: '', sets: 3, reps_target: '10', rest_seconds: 60, week_number: 1, day_name: 'Giorno A', is_time_based: false }
     ];
   });
-  const [isCompactMode, setIsCompactMode] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState(false);
 
   // ── STATO CIRCUITO / HIIT PER GIORNO ATTIVO ──
@@ -821,98 +848,20 @@ export const WorkoutBuilderModal: React.FC<WorkoutBuilderModalProps> = ({ athlet
       }
     }
   };
-  const handleApplyVolumeAction = (action: ActionPayload) => {
-    if (action.plannedChanges && action.plannedChanges.length > 0) {
-      const changesMap = new Map<string, number>();
-      action.plannedChanges.forEach((p) => {
-        const key = `${(p.exerciseName || '').toLowerCase()}__${p.dayName || ''}`;
-        changesMap.set(key, p.newSets);
-      });
-
-      setExercises((prev) =>
-        prev.map((ex) => {
-          if (action.plannedChanges) {
-            const matchedById = action.plannedChanges.find((p) => p.exerciseId && p.exerciseId === ex.id);
-            if (matchedById) {
-              return { ...ex, sets: matchedById.newSets };
-            }
-          }
-          const key = `${(ex.name || '').toLowerCase()}__${ex.day_name || ''}`;
-          if (changesMap.has(key)) {
-            return { ...ex, sets: changesMap.get(key)! };
-          }
-          const planByName = action.plannedChanges?.find(
-            (p) => (p.exerciseName || '').toLowerCase() === (ex.name || '').toLowerCase()
-          );
-          if (planByName && !action.plannedChanges?.some((p) => p.dayName === ex.day_name)) {
-            return { ...ex, sets: planByName.newSets };
-          }
-          return ex;
-        })
-      );
-
-      const summaryList = action.plannedChanges
-        .map((p) => `${p.exerciseName} (${p.dayName}): ${p.currentSets} ➔ ${p.newSets}s`)
-        .join(', ');
-      showSuccess('Modifiche Settimana Applicate!', summaryList);
-      return;
-    }
-
-    if (action.type === 'reduce_sets' && action.exerciseNames && action.setsDelta) {
-      let remainingToReduce = Math.abs(action.setsDelta);
-      setExercises((prev) =>
-        prev.map((ex) => {
-          if (
-            remainingToReduce > 0 &&
-            action.exerciseNames?.some((name) => (ex.name || '').toLowerCase().includes(name.toLowerCase()))
-          ) {
-            const currentSets = Number(ex.sets) || 3;
-            const reduceBy = Math.min(remainingToReduce, Math.max(1, currentSets - 2));
-            remainingToReduce -= reduceBy;
-            return { ...ex, sets: Math.max(1, currentSets - reduceBy) };
-          }
-          return ex;
-        })
-      );
-      showSuccess('Modifica Volume Applicata!', `Ridotte le serie per ${action.targetMuscle}.`);
-    } else if (action.type === 'increase_sets' && action.setsDelta) {
-      let remainingToAdd = action.setsDelta;
-      setExercises((prev) =>
-        prev.map((ex) => {
-          if (
-            remainingToAdd > 0 &&
-            (!action.exerciseNames?.length ||
-              action.exerciseNames.some((name) => (ex.name || '').toLowerCase().includes(name.toLowerCase())))
-          ) {
-            const currentSets = Number(ex.sets) || 3;
-            const addBy = Math.min(remainingToAdd, 2);
-            remainingToAdd -= addBy;
-            return { ...ex, sets: currentSets + addBy };
-          }
-          return ex;
-        })
-      );
-      showSuccess('Modifica Volume Applicata!', `Incrementate le serie per ${action.targetMuscle}.`);
-    }
-  };
   const [isCoPilotOpen, setIsCoPilotOpen] = useState(false);
-  const [showTemplateUpdatePrompt, setShowTemplateUpdatePrompt] = useState(false);
-  const [confirmGlobalOverwrite, setConfirmGlobalOverwrite] = useState(false);
   
   // Clipboard States for Duplication/Copy-Paste
-  const [copiedWeekNumber, setCopiedWeekNumber] = useState<number | null>(null);
-  const [copiedDayData, setCopiedDayData] = useState<{ dayName: string; exercises: Partial<WorkoutExercise>[] } | null>(null);
+  const [copiedDayData] = useState<{ dayName: string; exercises: Partial<WorkoutExercise>[] } | null>(null);
 
   // Day Renaming State
   const [isRenamingDay, setIsRenamingDay] = useState(false);
   const [dayNameInput, setDayNameInput] = useState('');
 
-  // Dropdown Azioni Settimana e Strumenti Giorno
-  const [isWeekActionsOpen, setIsWeekActionsOpen] = useState(false);
+  // Dropdown Strumenti Giorno
   const [isDayActionsOpen, setIsDayActionsOpen] = useState(false);
 
   // Tab di navigazione modulare per eliminare lo scroll monolitico
-  const [activeBuilderTab, setActiveBuilderTab] = useState<'exercises' | 'volume' | 'ai_coach' | 'info'>('exercises');
+  const [activeBuilderTab, setActiveBuilderTab] = useState<'exercises' | 'volume' | 'info'>('exercises');
 
   // Calcolo centralizzato del volume e delle raccomandazioni AI
   const volumeData = useMemo(() => {
@@ -926,20 +875,64 @@ export const WorkoutBuilderModal: React.FC<WorkoutBuilderModalProps> = ({ athlet
     });
   }, [exercises, libraryExercises, activeWeek, activeDay, totalWeeks]);
 
-  const aiAnalysis = useMemo(() => {
-    return analyzeVolumeWithAI({
-      volumeData,
-      exercises,
-      libraryExercises,
-      scope: 'week',
-      totalWeeks,
-    });
-  }, [volumeData, exercises, libraryExercises, totalWeeks]);
+  // Protezione "modifiche non salvate" su chiusura con X o Annulla
+  const initialFingerprintRef = useRef<string | null>(null);
+  const currentFingerprint = useMemo(
+    () =>
+      JSON.stringify({
+        title: title.trim(),
+        description: description.trim(),
+        totalWeeks,
+        exercises: exercises.map((e) => ({
+          id: e.id,
+          name: e.name,
+          week_number: e.week_number,
+          day_name: e.day_name,
+          sets: e.sets,
+          reps_target: e.reps_target,
+          rest_seconds: e.rest_seconds,
+          target_weight: e.target_weight,
+          target_rpe: e.target_rpe,
+          rir_target: e.rir_target,
+          tut: e.tut,
+          notes: e.notes,
+          group_tag: e.group_tag,
+          alternative_exercise: e.alternative_exercise,
+          progression_rule_id: e.progression_rule_id,
+        })),
+      }),
+    [title, description, totalWeeks, exercises]
+  );
 
-  // AI Suggestions
-  const [isAiSuggestionsOpen, setIsAiSuggestionsOpen] = useState(false);
-  const [aiSuggestionsLoading, setAiSuggestionsLoading] = useState(false);
-  const [aiSuggestions, setAiSuggestions] = useState<CoPilotActionableSuggestion[] | null>(null);
+  useEffect(() => {
+    if (isHydrated && initialFingerprintRef.current === null) {
+      initialFingerprintRef.current = currentFingerprint;
+    }
+  }, [isHydrated, currentFingerprint]);
+
+  const handleRequestClose = useCallback(() => {
+    if (
+      isHydrated &&
+      initialFingerprintRef.current !== null &&
+      initialFingerprintRef.current !== currentFingerprint
+    ) {
+      const leave = window.confirm('Hai modifiche non salvate. Vuoi uscire comunque senza salvare?');
+      if (!leave) return;
+    }
+    onClose();
+  }, [isHydrated, currentFingerprint, onClose]);
+
+  const activeDayTotalSets = useMemo(
+    () =>
+      exercises
+        .filter(
+          (ex) =>
+            (ex.week_number || 1) === activeWeek &&
+            (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDay.trim().toLowerCase()
+        )
+        .reduce((sum, ex) => sum + (Number(ex.sets) || 0), 0),
+    [exercises, activeWeek, activeDay]
+  );
 
   // Box Motivazione IA
   const [aiReasoning, setAiReasoning] = useState<string>('');
@@ -1486,100 +1479,6 @@ ${result.regole_adattamento || '-'}
     );
   };
 
-  // Funzione: Propaga un intero giorno a tutte le settimane successive
-  const propagateDayToFutureWeeks = (dayName: string) => {
-    if (totalWeeks <= 1 || activeWeek >= totalWeeks) {
-      showInfo('Nessuna settimana successiva', 'Questa è già l\'ultima settimana del programma.');
-      return;
-    }
-
-    const cleanDayName = dayName.trim().toLowerCase();
-    const currentDayExercises = exercises.filter(
-      ex => (ex.week_number || 1) === activeWeek && (ex.day_name || 'Giorno A').trim().toLowerCase() === cleanDayName
-    );
-
-    if (currentDayExercises.length === 0) {
-      showError(`Il ${dayName} non contiene esercizi da propagare.`);
-      return;
-    }
-
-    setExercises(prev => {
-      // Registra gli esercizi sovrascritti per la corretta cancellazione nel database
-      const replaced = prev.filter(
-        ex => (ex.week_number || 1) > activeWeek && (ex.day_name || 'Giorno A').trim().toLowerCase() === cleanDayName
-      );
-      replaced.forEach(ex => {
-        if (ex.id) explicitlyDeletedExerciseIdsRef.current.add(ex.id);
-      });
-
-      const filtered = prev.filter(
-        ex => !((ex.week_number || 1) > activeWeek && (ex.day_name || 'Giorno A').trim().toLowerCase() === cleanDayName)
-      );
-
-      const clonedFutureExercises: Partial<WorkoutExercise>[] = [];
-
-      for (let w = activeWeek + 1; w <= totalWeeks; w++) {
-        currentDayExercises.forEach((ex, idx) => {
-          clonedFutureExercises.push({
-            ...ex,
-            id: `w${w}-${dayName}-prop-${Date.now()}-${idx}`,
-            week_number: w,
-            day_name: dayName,
-          });
-        });
-      }
-
-      return syncOrderIndices([...filtered, ...clonedFutureExercises]);
-    });
-
-    showSuccess(
-      'Giorno Propagato! ⚡',
-      `Tutti gli esercizi di ${dayName} sono stati copiati nelle settimane da W${activeWeek + 1} a W${totalWeeks}.`
-    );
-  };
-
-  // Funzione: Propaga l'intera settimana a tutte le settimane successive
-  const propagateEntireWeekToFutureWeeks = (sourceWeek: number) => {
-    if (totalWeeks <= 1 || sourceWeek >= totalWeeks) {
-      showInfo('Nessuna settimana successiva', 'Questa è già l\'ultima settimana del programma.');
-      return;
-    }
-
-    const sourceExercises = exercises.filter(ex => (ex.week_number || 1) === sourceWeek);
-    if (sourceExercises.length === 0) {
-      showError(`La Settimana ${sourceWeek} non contiene esercizi da propagare.`);
-      return;
-    }
-
-    setExercises(prev => {
-      // Registra gli esercizi sovrascritti per la corretta cancellazione nel database
-      const replaced = prev.filter(ex => (ex.week_number || 1) > sourceWeek);
-      replaced.forEach(ex => {
-        if (ex.id) explicitlyDeletedExerciseIdsRef.current.add(ex.id);
-      });
-
-      const filtered = prev.filter(ex => (ex.week_number || 1) <= sourceWeek);
-      const clonedFutureExercises: Partial<WorkoutExercise>[] = [];
-
-      for (let w = sourceWeek + 1; w <= totalWeeks; w++) {
-        sourceExercises.forEach((ex, idx) => {
-          clonedFutureExercises.push({
-            ...ex,
-            id: `w${w}-fullprop-${Date.now()}-${idx}`,
-            week_number: w,
-          });
-        });
-      }
-
-      return syncOrderIndices([...filtered, ...clonedFutureExercises]);
-    });
-
-    showSuccess(
-      'Intera Settimana Propagata! ⚡',
-      `La configurazione della Settimana ${sourceWeek} è stata applicata a tutte le settimane da W${sourceWeek + 1} a W${totalWeeks}.`
-    );
-  };
-
   // Auto-sincronizzazione iniziale o su cambio settimane:
   // Se un esercizio ha una regola di progressione in una settimana, assicura che tutte le settimane
   // per quell'esercizio nello stesso giorno abbiano la regola e i carichi proiettati
@@ -1675,90 +1574,45 @@ ${result.regole_adattamento || '-'}
     }
   };
 
-  const renameActiveDay = (newName: string) => {
-    if (!newName.trim() || newName === activeDay || daysList.includes(newName)) {
+  const renameActiveDay = (rawNewName: string) => {
+    const newName = rawNewName.trim();
+    if (!newName || newName === activeDay || daysList.includes(newName)) {
       setIsRenamingDay(false);
       return;
     }
-    setDaysList(prev => prev.map(d => d === activeDay ? newName : d));
-    setExercises(prev => prev.map(ex => 
-      (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDay.trim().toLowerCase() ? { ...ex, day_name: newName } : ex
-    ));
-    setActiveDay(newName);
-    setIsRenamingDay(false);
-  };
 
-  const fetchAiSuggestions = async () => {
-    if (currentWeekDayExercises.length === 0) {
-      showError("Aggiungi qualche esercizio al giorno corrente prima di chiedere all'IA.");
-      return;
-    }
-    setAiSuggestionsLoading(true);
-    setIsAiSuggestionsOpen(true);
-    try {
-      const context = {
-        athleteLevel: currentAthlete?.tags?.join(', ') || 'Non specificato',
-        athleteGoal: currentAthlete?.goals || 'Non specificato',
-        sessionDuration: estimatedTime?.maxMin || 60,
-        limitations: currentAthlete?.medicalNotes || 'Nessuna limitazione nota'
-      };
-      const result = await generateAISmartSuggestions(currentWeekDayExercises, context);
-      setAiSuggestions(result);
-    } catch (err: any) {
-      showError(err.message);
-      setIsAiSuggestionsOpen(false);
-    } finally {
-      setAiSuggestionsLoading(false);
-    }
-  };
-
-  const dismissSuggestion = (id: string) => {
-    if (!aiSuggestions) return;
-    setAiSuggestions(aiSuggestions.filter((s, idx) => (s.id || String(idx)) !== id));
-  };
-
-  const applySuggestion = (suggestion: CoPilotActionableSuggestion, index: number) => {
-    const globalIndex = exercises.findIndex(ex => 
-      (ex.week_number || 1) === activeWeek && 
-      (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDay.trim().toLowerCase() &&
-      ex.name?.toLowerCase().includes(suggestion.target_exercise_name.toLowerCase())
+    const oldDayClean = activeDay.trim().toLowerCase();
+    const usedInOtherWeeks = exercises.some(
+      (ex) =>
+        (ex.week_number || 1) !== activeWeek &&
+        (ex.day_name || 'Giorno A').trim().toLowerCase() === oldDayClean
     );
 
-    if (globalIndex === -1) {
-      showError(`Impossibile trovare l'esercizio bersaglio "${suggestion.target_exercise_name}". Modificalo manualmente.`);
-      return;
-    }
+    // Rinomina SOLO nella settimana corrente (senza modificare le altre settimane)
+    setExercises((prev) =>
+      prev.map((ex) =>
+        (ex.week_number || 1) === activeWeek &&
+        (ex.day_name || 'Giorno A').trim().toLowerCase() === oldDayClean
+          ? { ...ex, day_name: newName }
+          : ex
+      )
+    );
 
-    const val = suggestion.payload.new_value;
-    const updates: Partial<WorkoutExercise> = {};
+    setDaysList((prev) => {
+      if (usedInOtherWeeks) {
+        return prev.includes(newName) ? prev : [...prev, newName];
+      }
+      return prev.map((d) => (d === activeDay ? newName : d));
+    });
 
-    switch (suggestion.azione_tipo) {
-      case 'REDUCE_SETS':
-      case 'INCREASE_SETS':
-        updates.sets = typeof val === 'number' ? val : parseInt(String(val)) || 3;
-        break;
-      case 'CHANGE_RIR':
-        updates.rir_target = String(val);
-        break;
-      case 'SWAP_EXERCISE':
-        updates.name = String(val);
-        break;
-      case 'REMOVE_EXERCISE':
-        removeExercise(globalIndex);
-        dismissSuggestion(suggestion.id || String(index));
-        showSuccess('Esercizio rimosso con successo.');
-        return;
-      case 'NONE':
-        dismissSuggestion(suggestion.id || String(index));
-        return;
-      default:
-        showError('Tipo di azione non supportato.');
-        return;
-    }
-
-    updateExerciseFields(globalIndex, updates);
-    dismissSuggestion(suggestion.id || String(index));
-    showSuccess('Suggerimento applicato!');
+    setActiveDay(newName);
+    setIsRenamingDay(false);
+    showSuccess(
+      'Giorno rinominato',
+      usedInOtherWeeks
+        ? `"${activeDay}" è diventato "${newName}" solo nella Settimana ${activeWeek}.`
+        : `"${activeDay}" rinominato in "${newName}".`
+    );
   };
 
   // --- GESTIONE E DUPLICAZIONE SETTIMANE ---
@@ -1766,129 +1620,6 @@ ${result.regole_adattamento || '-'}
     const newWeekNum = totalWeeks + 1;
     setTotalWeeks(newWeekNum);
     setActiveWeek(newWeekNum);
-  };
-
-  const duplicateWeek = (sourceWeekNum: number) => {
-    const sourceExercises = exercises.filter(ex => (ex.week_number || 1) === sourceWeekNum);
-    if (sourceExercises.length === 0) {
-      showError(`Nessun esercizio presente nella Settimana ${sourceWeekNum} da duplicare.`);
-      return;
-    }
-
-    const newWeekNum = totalWeeks + 1;
-    const cloned = sourceExercises.map((ex, idx) => {
-      let targetWeight = ex.target_weight;
-      let repsTarget = ex.reps_target;
-      let sets = ex.sets;
-      let rirTarget = ex.rir_target;
-      let restSec = ex.rest_seconds;
-      let tut = ex.tut;
-
-      if (ex.progression_rule_id) {
-        const rule = rules.find(r => r.id === ex.progression_rule_id);
-        if (rule) {
-          const projections = generateWeeklyBlockProjection(rule, rule.current_target, newWeekNum);
-          const proj = projections[newWeekNum - 1];
-          if (proj) {
-            sets = proj.sets;
-            repsTarget = proj.reps;
-            targetWeight = String(proj.load_kg);
-            rirTarget = proj.rir;
-            restSec = proj.rest_seconds;
-            tut = proj.tut || tut;
-          }
-        }
-      }
-
-      return {
-        ...ex,
-        id: `cloned-w-ex-${Date.now()}-${idx}`,
-        week_number: newWeekNum,
-        sets,
-        reps_target: repsTarget,
-        target_weight: targetWeight,
-        rir_target: rirTarget,
-        rest_seconds: restSec,
-        tut,
-      };
-    });
-
-    setTotalWeeks(newWeekNum);
-    setExercises(prev => syncOrderIndices([...prev, ...cloned]));
-    setActiveWeek(newWeekNum);
-    showSuccess(
-      'Settimana Duplicata',
-      `La Settimana ${sourceWeekNum} (${sourceExercises.length} esercizi) è stata duplicata come Settimana ${newWeekNum} con progressione ricalcolata.`
-    );
-  };
-
-  const copyWeek = (sourceWeekNum: number) => {
-    const sourceExercises = exercises.filter(ex => (ex.week_number || 1) === sourceWeekNum);
-    if (sourceExercises.length === 0) {
-      showError(`La Settimana ${sourceWeekNum} non contiene esercizi da copiare.`);
-      return;
-    }
-    setCopiedWeekNumber(sourceWeekNum);
-    showSuccess('Settimana Copiata', `Settimana ${sourceWeekNum} salvata negli appunti. Seleziona una settimana e clicca "Incolla".`);
-  };
-
-  const pasteWeek = (targetWeekNum: number) => {
-    if (!copiedWeekNumber) {
-      showError('Nessuna settimana copiata negli appunti.');
-      return;
-    }
-    const sourceExercises = exercises.filter(ex => (ex.week_number || 1) === copiedWeekNumber);
-    if (sourceExercises.length === 0) {
-      showError('La settimana copiata non contiene esercizi.');
-      return;
-    }
-
-    // Registra gli esercizi della settimana target per l'eliminazione dal database
-    const replaced = exercises.filter(ex => (ex.week_number || 1) === targetWeekNum);
-    replaced.forEach(ex => {
-      if (ex.id) explicitlyDeletedExerciseIdsRef.current.add(ex.id);
-    });
-
-    const otherExercises = exercises.filter(ex => (ex.week_number || 1) !== targetWeekNum);
-    const pasted = sourceExercises.map((ex, idx) => {
-      let targetWeight = ex.target_weight;
-      let repsTarget = ex.reps_target;
-      let sets = ex.sets;
-      let rirTarget = ex.rir_target;
-      let restSec = ex.rest_seconds;
-      let tut = ex.tut;
-
-      if (ex.progression_rule_id) {
-        const rule = rules.find(r => r.id === ex.progression_rule_id);
-        if (rule) {
-          const projections = generateWeeklyBlockProjection(rule, rule.current_target, totalWeeks);
-          const proj = projections[targetWeekNum - 1];
-          if (proj) {
-            sets = proj.sets;
-            repsTarget = proj.reps;
-            targetWeight = String(proj.load_kg);
-            rirTarget = proj.rir;
-            restSec = proj.rest_seconds;
-            tut = proj.tut || tut;
-          }
-        }
-      }
-
-      return {
-        ...ex,
-        id: `pasted-w-ex-${Date.now()}-${idx}`,
-        week_number: targetWeekNum,
-        sets,
-        reps_target: repsTarget,
-        target_weight: targetWeight,
-        rir_target: rirTarget,
-        rest_seconds: restSec,
-        tut,
-      };
-    });
-
-    setExercises(syncOrderIndices([...otherExercises, ...pasted]));
-    showSuccess('Settimana Incollata', `Contenuto della Settimana ${copiedWeekNumber} incollato nella Settimana ${targetWeekNum} con progressione applicata.`);
   };
 
   const swapWeeks = (weekA: number, weekB: number) => {
@@ -1902,32 +1633,6 @@ ${result.regole_adattamento || '-'}
       })
     );
     showSuccess('Settimane Scambiate', `Scambiati i contenuti tra Settimana ${weekA} e Settimana ${weekB}.`);
-  };
-
-  const deleteWeek = (weekNum: number) => {
-    if (totalWeeks <= 1) {
-      showError('Il programma deve contenere almeno una settimana.');
-      return;
-    }
-    if (confirm(`Sei sicuro di voler eliminare la Settimana ${weekNum} e tutti i suoi esercizi?`)) {
-      const deletedExercises = exercises.filter(ex => (ex.week_number || 1) === weekNum);
-      deletedExercises.forEach(ex => {
-        if (ex.id) explicitlyDeletedExerciseIdsRef.current.add(ex.id);
-      });
-
-      const remainingExercises = exercises
-        .filter(ex => (ex.week_number || 1) !== weekNum)
-        .map(ex => {
-          const w = ex.week_number || 1;
-          return w > weekNum ? { ...ex, week_number: w - 1 } : ex;
-        });
-
-      const nextTotalWeeks = totalWeeks - 1;
-      setTotalWeeks(nextTotalWeeks);
-      setExercises(remainingExercises);
-      setActiveWeek(prev => Math.max(1, Math.min(prev === weekNum ? 1 : (prev > weekNum ? prev - 1 : prev), nextTotalWeeks)));
-      showSuccess('Settimana Eliminata', `Settimana ${weekNum} rimossa.`);
-    }
   };
 
   const deleteMultipleWeeks = (weeksToDelete: number[]) => {
@@ -2014,19 +1719,6 @@ ${result.regole_adattamento || '-'}
     setExercises(prev => syncOrderIndices([...prev, ...cloned]));
     setActiveDay(newDayName);
     showSuccess('Giorno Duplicato', `Creato "${newDayName}" con ${sourceExercises.length} esercizi duplicati da "${sourceDayName}".`);
-  };
-
-  const copyDay = (sourceDayName: string) => {
-    const cleanSource = sourceDayName.trim().toLowerCase();
-    const sourceExercises = exercises.filter(
-      ex => (ex.week_number || 1) === activeWeek && (ex.day_name || 'Giorno A').trim().toLowerCase() === cleanSource
-    );
-    if (sourceExercises.length === 0) {
-      showError(`"${sourceDayName}" non contiene esercizi da copiare.`);
-      return;
-    }
-    setCopiedDayData({ dayName: sourceDayName, exercises: sourceExercises });
-    showSuccess('Giorno Copiato', `Esercizi di "${sourceDayName}" copiati negli appunti.`);
   };
 
   const pasteDay = (targetDayName: string) => {
@@ -2447,7 +2139,9 @@ ${result.regole_adattamento || '-'}
       const dayIdx = getDayIndex(ex.day_name);
       const calculatedOrderIndex = (dayIdx * 1000) + posInDay;
 
-        const isThisActiveDay = (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDay.trim().toLowerCase();
+        const isThisActiveDay =
+          (ex.week_number || 1) === activeWeek &&
+          (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDay.trim().toLowerCase();
         const notesWithCircuit = isThisActiveDay
           ? encodeCircuitConfigInNotes(ex.notes, circuitConfig.isCircuit, circuitConfig.totalRounds, circuitConfig.restBetweenRoundsSec)
           : ex.notes;
@@ -2465,6 +2159,10 @@ ${result.regole_adattamento || '-'}
           week_number: Number(ex.week_number) || 1,
           target_weight: ex.target_weight ? String(ex.target_weight) : undefined,
           rir_target: ex.rir_target ? String(ex.rir_target) : undefined,
+          target_rpe: ex.target_rpe !== undefined ? ex.target_rpe : undefined,
+          target_intensity_pct: ex.target_intensity_pct !== undefined ? ex.target_intensity_pct : undefined,
+          is_warmup: ex.is_warmup !== undefined ? ex.is_warmup : undefined,
+          exercise_catalog_id: ex.exercise_catalog_id !== undefined ? ex.exercise_catalog_id : undefined,
           tut: ex.tut ? String(ex.tut) : undefined,
           is_time_based: Boolean(ex.is_time_based),
           duration_seconds: ex.duration_seconds ? Number(ex.duration_seconds) : undefined,
@@ -2473,12 +2171,6 @@ ${result.regole_adattamento || '-'}
           video_url: ex.video_url || undefined,
         };
     });
-
-    // Modalità "Edit Template" dal catalogo
-    if (initialWorkout && initialWorkout.is_template && !assignedAthleteId && !globalUpdateMode) {
-      setShowTemplateUpdatePrompt(true);
-      return;
-    }
 
     setIsSaving(true);
 
@@ -2602,8 +2294,6 @@ ${result.regole_adattamento || '-'}
       showError('Errore durante il salvataggio: ' + errMsg);
     } finally {
       setIsSaving(false);
-      setShowTemplateUpdatePrompt(false);
-      setConfirmGlobalOverwrite(false);
     }
   };
 
@@ -2730,7 +2420,7 @@ ${result.regole_adattamento || '-'}
               <Sparkles className="w-4 h-4 text-indigo-400" />
               Genera con IA
             </button>
-            <button onClick={onClose} className="p-2 text-slate-400 hover:text-white transition-colors rounded-lg hover:bg-slate-800">
+            <button onClick={handleRequestClose} className="p-2 text-slate-400 hover:text-white transition-colors rounded-lg hover:bg-slate-800">
               <X className="w-6 h-6" />
             </button>
           </div>
@@ -2772,28 +2462,6 @@ ${result.regole_adattamento || '-'}
               <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-black/20 font-bold">
                 {volumeData.totalSetsAllMuscles} set
               </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveBuilderTab('ai_coach')}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl font-bold text-xs sm:text-sm transition-all shrink-0 cursor-pointer ${
-                activeBuilderTab === 'ai_coach'
-                  ? 'bg-[var(--color-primary)] text-black shadow-lg font-black'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-900'
-              }`}
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>AI Volume Coach</span>
-              {aiAnalysis.criticalCount > 0 ? (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-rose-500 text-white font-black animate-pulse">
-                  {aiAnalysis.criticalCount} criticità
-                </span>
-              ) : (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-black/20 font-bold">
-                  {aiAnalysis.overallScore}/100
-                </span>
-              )}
             </button>
 
             <button
@@ -2992,18 +2660,6 @@ ${result.regole_adattamento || '-'}
           )}
 
           {/* ══════════════════════════════════════════════════════════════════ */}
-          {/* TAB 3: AI VOLUME COACH (Sistema Decisionale Compatto)             */}
-          {/* ══════════════════════════════════════════════════════════════════ */}
-          {activeBuilderTab === 'ai_coach' && (
-            <div className="animate-in fade-in duration-150">
-              <AIVolumeCoach
-                analysis={aiAnalysis}
-                onApplyAction={handleApplyVolumeAction}
-              />
-            </div>
-          )}
-
-          {/* ══════════════════════════════════════════════════════════════════ */}
           {/* TAB 1: COSTRUTTORE OPERATIVO (Settimane, Giorni, Esercizi)         */}
           {/* ══════════════════════════════════════════════════════════════════ */}
           {activeBuilderTab === 'exercises' && (
@@ -3012,7 +2668,7 @@ ${result.regole_adattamento || '-'}
           <div className="p-3 bg-slate-900/80 rounded-2xl border border-slate-800 space-y-2.5">
             {/* RIGA 1: SETTIMANE (Pillole a sinistra + Controlli compatti a destra) */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 <div className="flex items-center gap-1.5 mr-1 shrink-0">
                   <Calendar className="w-3.5 h-3.5 text-[var(--color-primary)]" />
                   <span className="text-[11px] font-black text-slate-300 uppercase tracking-wider">
@@ -3049,7 +2705,12 @@ ${result.regole_adattamento || '-'}
                       <span>Sett. {wNum}</span>
 
                       {isWeekCompleted && (
-                        <span className="text-[10px] text-emerald-400 font-bold" title="Settimana completata dall'atleta">✓</span>
+                        <span
+                          className={`text-[10px] font-black ${isCurrent ? 'text-slate-950' : 'text-emerald-400'}`}
+                          title="Settimana completata dall'atleta"
+                        >
+                          ✓
+                        </span>
                       )}
                       {isAthleteCurrentWeek && !isWeekCompleted && (
                         <span className="px-1 py-0.2 rounded text-[9px] font-black bg-amber-500 text-slate-950">
@@ -3113,154 +2774,12 @@ ${result.regole_adattamento || '-'}
                   <span>+ Sett.</span>
                 </button>
               </div>
-
-              {/* Azioni Settimana Compatte */}
-              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
-                {copiedWeekNumber && (
-                  <button
-                    type="button"
-                    onClick={() => pasteWeek(activeWeek)}
-                    className="px-2.5 py-1 text-xs font-bold bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/40 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-                    title={`Incolla Settimana ${copiedWeekNumber} su Settimana ${activeWeek}`}
-                  >
-                    <span>📋 Incolla W{copiedWeekNumber} qui</span>
-                  </button>
-                )}
-
-                {totalWeeks > 1 && (
-                  <button
-                    type="button"
-                    onClick={toggleAutoPropagate}
-                    className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 border cursor-pointer ${
-                      autoPropagateToFutureWeeks
-                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 shadow-[0_0_12px_rgba(6,182,212,0.2)] font-black'
-                        : 'bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-slate-200 border-slate-700'
-                    }`}
-                    title={
-                      autoPropagateToFutureWeeks
-                        ? 'Auto-sincronizzazione attiva: ogni modifica si applica automaticamente alle settimane successive'
-                        : 'Attiva per applicare automaticamente ogni modifica alle settimane successive'
-                    }
-                  >
-                    <FastForward className={`w-3.5 h-3.5 ${autoPropagateToFutureWeeks ? 'text-cyan-400 animate-pulse' : 'text-slate-500'}`} />
-                    <span>Auto-propaga W+: {autoPropagateToFutureWeeks ? 'ON' : 'OFF'}</span>
-                  </button>
-                )}
-
-                {/* Menu Dropdown Azioni Settimana */}
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsWeekActionsOpen(prev => !prev);
-                      setIsDayActionsOpen(false);
-                    }}
-                    className="px-2.5 py-1 text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <span>Azioni Sett. {activeWeek}</span>
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
-                  </button>
-
-                  {isWeekActionsOpen && (
-                    <div className="absolute right-0 top-full mt-1.5 w-56 p-1.5 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl z-50 space-y-1 animate-in fade-in zoom-in-95 duration-150">
-                      {totalWeeks > 1 && activeWeek < totalWeeks && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            propagateEntireWeekToFutureWeeks(activeWeek);
-                            setIsWeekActionsOpen(false);
-                          }}
-                          className="w-full px-3 py-2 text-xs font-bold text-left text-cyan-300 hover:bg-cyan-500/15 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-                        >
-                          <FastForward className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                          <span>Propaga Sett. {activeWeek} a W+</span>
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          duplicateWeek(activeWeek);
-                          setIsWeekActionsOpen(false);
-                        }}
-                        className="w-full px-3 py-2 text-xs font-bold text-left text-amber-300 hover:bg-amber-500/15 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                        <span>Duplica Sett. {activeWeek} (in W{totalWeeks + 1})</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          copyWeek(activeWeek);
-                          setIsWeekActionsOpen(false);
-                        }}
-                        className="w-full px-3 py-2 text-xs font-bold text-left text-slate-200 hover:bg-slate-800 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span>Copia Sett. {activeWeek} negli appunti</span>
-                      </button>
-
-                      {copiedWeekNumber && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            pasteWeek(activeWeek);
-                            setIsWeekActionsOpen(false);
-                          }}
-                          className="w-full px-3 py-2 text-xs font-bold text-left text-purple-300 hover:bg-purple-500/15 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-                        >
-                          <FileText className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                          <span>Incolla W{copiedWeekNumber} su Sett. {activeWeek}</span>
-                        </button>
-                      )}
-
-                      {totalWeeks > 1 && (
-                        <>
-                          <div className="h-px bg-slate-800 my-1" />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsWeekActionsOpen(false);
-                              deleteWeek(activeWeek);
-                            }}
-                            className="w-full px-3 py-2 text-xs font-bold text-left text-rose-300 hover:bg-rose-500/15 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                            <span>Elimina solo Sett. {activeWeek}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsWeekActionsOpen(false);
-                              const emptyWeeks = Array.from({ length: totalWeeks }, (_, idx) => idx + 1).filter(
-                                (w) => exercises.filter((e) => (e.week_number || 1) === w).length === 0
-                              );
-                              if (emptyWeeks.length > 0 && emptyWeeks.length < totalWeeks) {
-                                setSelectedWeeksToDelete(emptyWeeks);
-                              } else {
-                                setSelectedWeeksToDelete([]);
-                              }
-                              setIsBulkDeleteWeeksModalOpen(true);
-                            }}
-                            className="w-full px-3 py-2 text-xs font-bold text-left text-rose-400 hover:bg-rose-500/15 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                            <span>Elimina più settimane...</span>
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
             </div>
 
             {/* RIGA 2: GIORNI + TOOLBAR SEDUTA UNIFICATI */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
               {/* Sinistra: Tab Giorni + Durata + Rinomina */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 <span className="text-[11px] font-black text-slate-400 uppercase tracking-wider mr-1 shrink-0">
                   Giorni:
                 </span>
@@ -3376,6 +2895,18 @@ ${result.regole_adattamento || '-'}
                     </div>
                   )}
 
+                  {activeDayTotalSets > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveBuilderTab('volume')}
+                      className="flex items-center gap-1 px-2.5 py-1 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 rounded-full text-[11px] font-bold transition-colors cursor-pointer"
+                      title="Apri Analisi Volume della settimana"
+                    >
+                      <Activity className="w-3 h-3" />
+                      <span>{activeDayTotalSets} serie</span>
+                    </button>
+                  )}
+
                   {circuitConfig.isCircuit && (
                     <div className="flex items-center gap-1 px-2 py-1 bg-purple-500/20 border border-purple-500/40 text-purple-300 rounded-full text-[11px] font-black">
                       <Zap className="w-3 h-3 text-purple-400" />
@@ -3470,7 +3001,6 @@ ${result.regole_adattamento || '-'}
                     type="button"
                     onClick={() => {
                       setIsDayActionsOpen(prev => !prev);
-                      setIsWeekActionsOpen(false);
                     }}
                     className="px-2.5 py-1.5 text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
                   >
@@ -3480,38 +3010,7 @@ ${result.regole_adattamento || '-'}
                   </button>
 
                   {isDayActionsOpen && (
-                    <div className="absolute right-0 top-full mt-1.5 w-60 p-1.5 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl z-50 space-y-1 animate-in fade-in zoom-in-95 duration-150">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsCompactMode(prev => !prev);
-                          setIsDayActionsOpen(false);
-                        }}
-                        className="w-full px-3 py-2 text-xs font-bold text-left text-slate-200 hover:bg-slate-800 rounded-xl transition-colors flex items-center justify-between cursor-pointer"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Sliders className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Vista Compatta</span>
-                        </span>
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded font-black ${isCompactMode ? 'bg-amber-500/20 text-amber-300' : 'bg-slate-800 text-slate-400'}`}>
-                          {isCompactMode ? 'ON' : 'OFF'}
-                        </span>
-                      </button>
-
-                      {totalWeeks > 1 && activeWeek < totalWeeks && currentWeekDayExercises.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            propagateDayToFutureWeeks(activeDay);
-                            setIsDayActionsOpen(false);
-                          }}
-                          className="w-full px-3 py-2 text-xs font-bold text-left text-cyan-300 hover:bg-cyan-500/15 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-                        >
-                          <FastForward className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                          <span>Propaga {activeDay} a W+</span>
-                        </button>
-                      )}
-
+                    <div className="absolute right-0 top-full mt-1.5 w-52 p-1.5 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl z-50 space-y-1 animate-in fade-in zoom-in-95 duration-150">
                       <button
                         type="button"
                         onClick={() => {
@@ -3524,57 +3023,17 @@ ${result.regole_adattamento || '-'}
                         <span>Duplica {activeDay}</span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          copyDay(activeDay);
-                          setIsDayActionsOpen(false);
-                        }}
-                        className="w-full px-3 py-2 text-xs font-bold text-left text-slate-200 hover:bg-slate-800 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span>Copia esercizi di {activeDay}</span>
-                      </button>
-
-                      {copiedDayData && (
+                      {totalWeeks > 1 && (
                         <button
                           type="button"
                           onClick={() => {
-                            pasteDay(activeDay);
                             setIsDayActionsOpen(false);
-                          }}
-                          className="w-full px-3 py-2 text-xs font-bold text-left text-purple-300 hover:bg-purple-500/15 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-                        >
-                          <FileText className="w-3.5 h-3.5 text-purple-400 shrink-0" />
-                          <span>Incolla da {copiedDayData.dayName}</span>
-                        </button>
-                      )}
-
-                      {currentWeekDayExercises.length >= 2 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            invertExercisesOrderInDay();
-                            setIsDayActionsOpen(false);
+                            openCopyToModal('day');
                           }}
                           className="w-full px-3 py-2 text-xs font-bold text-left text-slate-200 hover:bg-slate-800 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
                         >
-                          <ArrowUpDown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                          <span>Inverti ordine esercizi</span>
-                        </button>
-                      )}
-
-                      {daysList.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsDayActionsOpen(false);
-                            setIsReorderDaysModalOpen(true);
-                          }}
-                          className="w-full px-3 py-2 text-xs font-bold text-left text-slate-200 hover:bg-slate-800 rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
-                        >
-                          <ArrowUpDown className="w-3.5 h-3.5 text-[var(--color-primary)] shrink-0" />
-                          <span>Riordina sequenza giorni...</span>
+                          <FastForward className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          <span>Copia in…</span>
                         </button>
                       )}
 
@@ -3597,17 +3056,6 @@ ${result.regole_adattamento || '-'}
                     </div>
                   )}
                 </div>
-
-                {/* Consigli IA */}
-                <button
-                  type="button"
-                  onClick={fetchAiSuggestions}
-                  disabled={aiSuggestionsLoading}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-amber-500/10 text-amber-400 border border-amber-500/25 hover:bg-amber-500/20 rounded-xl transition-colors shadow-sm disabled:opacity-50 cursor-pointer"
-                >
-                  {aiSuggestionsLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                  <span className="hidden sm:inline">{aiSuggestionsLoading ? 'Analisi...' : 'Consigli IA'}</span>
-                </button>
 
                 {/* + Aggiungi Esercizio */}
                 <button
@@ -3695,61 +3143,6 @@ ${result.regole_adattamento || '-'}
               </div>
             )}
 
-
-            {isAiSuggestionsOpen && (
-              <div className="bg-amber-500/5 border border-amber-500/20 rounded-xl p-4 relative shadow-sm animate-in fade-in slide-in-from-top-4 duration-300">
-                <button onClick={() => setIsAiSuggestionsOpen(false)} className="absolute top-3 right-3 text-slate-400 hover:text-amber-500 transition-colors">
-                  <X className="w-4 h-4" />
-                </button>
-                <h4 className="text-amber-500 font-bold text-sm flex items-center gap-2 mb-3">
-                  <Sparkles className="w-4 h-4" /> Consigli Co-Pilot
-                </h4>
-                {aiSuggestionsLoading ? (
-                  <div className="flex items-center justify-center py-6">
-                    <Loader2 className="w-6 h-6 text-amber-500 animate-spin" />
-                  </div>
-                ) : aiSuggestions && aiSuggestions.length > 0 ? (
-                  <div className="flex flex-col gap-3">
-                    {aiSuggestions.map((suggestion, idx) => {
-                      const sId = suggestion.id || String(idx);
-                      return (
-                        <div key={sId} className="bg-slate-900/60 p-4 rounded-xl border border-amber-500/20 shadow-sm flex flex-col gap-2 relative">
-                          <div className="flex items-start justify-between">
-                            <div className="flex-1">
-                              <h5 className="text-[11px] uppercase font-bold text-amber-500 mb-1 flex items-center gap-1.5"><Info className="w-3.5 h-3.5"/> Osservazione</h5>
-                              <p className="text-xs text-slate-300 leading-relaxed mb-3">{suggestion.osservazione}</p>
-                              
-                              <h5 className="text-[11px] uppercase font-bold text-rose-400 mb-1 flex items-center gap-1.5"><X className="w-3.5 h-3.5"/> Motivo</h5>
-                              <p className="text-xs text-slate-300 leading-relaxed mb-3">{suggestion.motivo}</p>
-
-                              <h5 className="text-[11px] uppercase font-bold text-emerald-400 mb-1 flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5"/> Modifica Suggerita</h5>
-                              <p className="text-xs text-slate-200 font-bold leading-relaxed">{suggestion.modifica_suggerita}</p>
-                              <p className="text-[10px] text-slate-500 mt-1">Target: <span className="font-mono bg-slate-800 px-1 py-0.5 rounded">{suggestion.target_exercise_name}</span></p>
-                            </div>
-                          </div>
-                          <div className="flex justify-end gap-2 mt-2 pt-3 border-t border-slate-800/50">
-                            <button onClick={() => dismissSuggestion(sId)} className="px-3 py-1.5 text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer">
-                              Ignora
-                            </button>
-                            <button onClick={() => applySuggestion(suggestion, idx)} className="px-3 py-1.5 text-xs font-bold bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer">
-                              <Sparkles className="w-3 h-3"/> Applica
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : aiSuggestions && aiSuggestions.length === 0 ? (
-                  <div className="text-center py-6">
-                    <div className="w-10 h-10 rounded-full bg-emerald-500/10 flex items-center justify-center mx-auto mb-2">
-                      <Sparkles className="w-5 h-5 text-emerald-500" />
-                    </div>
-                    <p className="text-sm text-emerald-400 font-bold mb-1">Nessuna criticità rilevata!</p>
-                    <p className="text-xs text-slate-400">La seduta sembra ben bilanciata e coerente.</p>
-                  </div>
-                ) : null}
-              </div>
-            )}
 
             {aiReasoning && (
               <div className="bg-blue-500/10 border border-blue-500/20 rounded-xl p-4 mb-4 relative shadow-sm flex gap-3 animate-in fade-in">
@@ -3840,9 +3233,9 @@ ${result.regole_adattamento || '-'}
               </div>
             ) : (
               <div className="w-full overflow-x-auto pb-4">
-                <div className="min-w-[1180px] space-y-2">
+                <div className="min-w-[1280px] space-y-2">
                   {/* INTESTAZIONE TABELLA COLONNE */}
-                  <div className="grid grid-cols-[minmax(270px,2fr)_120px_64px_95px_85px_85px_70px_70px_85px_minmax(190px,1.5fr)_140px] gap-2 px-3.5 py-2 text-[10px] font-black text-slate-400 uppercase tracking-wider bg-slate-950/70 border border-slate-800/90 rounded-xl items-center select-none shadow-sm">
+                  <div className="grid grid-cols-[minmax(280px,2.2fr)_136px_58px_88px_78px_78px_62px_62px_78px_minmax(190px,1.5fr)_168px] gap-2 px-3.5 py-2 text-[10px] font-black text-slate-400 uppercase tracking-wider bg-slate-950/70 border border-slate-800/90 rounded-xl items-center select-none shadow-sm">
                     <div>ESERCIZIO</div>
                     <div>TIPO</div>
                     <div className="text-center">SERIE</div>
@@ -3954,7 +3347,7 @@ ${result.regole_adattamento || '-'}
                             onDragOver={(e) => handleExerciseDragOver(globalIdx, e)}
                             onDrop={(e) => handleExerciseDrop(globalIdx, e)}
                             onDragEnd={handleExerciseDragEnd}
-                            className={`group/exrow grid grid-cols-[minmax(270px,2fr)_120px_64px_95px_85px_85px_70px_70px_85px_minmax(190px,1.5fr)_140px] gap-2 px-3 py-2 rounded-xl border transition-all items-center ${
+                            className={`group/exrow grid grid-cols-[minmax(280px,2.2fr)_136px_58px_88px_78px_78px_62px_62px_78px_minmax(190px,1.5fr)_168px] gap-2 px-3 py-2 rounded-xl border transition-all items-center ${
                               isDragging 
                                 ? 'opacity-40 border-amber-500 bg-amber-500/5' 
                                 : isDragOver
@@ -4038,27 +3431,38 @@ ${result.regole_adattamento || '-'}
                                     const oldName = ex.name || '';
                                     const matched = libraryExercises.find(libEx => libEx.name.trim().toLowerCase() === val.trim().toLowerCase());
                                     if (matched) {
-                                      updateExerciseFields(globalIdx, { 
-                                        name: matched.name, 
+                                      const existingNotes = (ex.notes || '').trim();
+                                      updateExerciseFields(globalIdx, {
+                                        name: matched.name,
                                         exercise_catalog_id: matched.id,
-                                        notes: matched.instructions || '',
+                                        notes: existingNotes ? ex.notes : (matched.instructions || ''),
                                       });
                                     } else if (val.trim().toLowerCase() !== oldName.trim().toLowerCase()) {
-                                      updateExerciseFields(globalIdx, { 
-                                        name: val, 
+                                      updateExerciseFields(globalIdx, {
+                                        name: val,
                                         exercise_catalog_id: null,
-                                        notes: '' 
                                       });
                                     } else {
                                       updateExerciseFields(globalIdx, { name: val });
                                     }
                                   }}
                                   list="exercises-library-list"
-                                  className="workout-cell-input w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs font-bold text-white focus:outline-none focus:border-[var(--color-primary)] truncate"
+                                  className="workout-cell-input w-full pl-2.5 pr-[60px] py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs font-bold text-white focus:outline-none focus:border-[var(--color-primary)] truncate"
                                 />
-                                {ex.progression_rule_id && (
-                                  <span title="Progressione settimanale attiva" className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
-                                    <Zap className="w-3 h-3 text-cyan-400" />
+                                {ex.progression_rule_id ? (
+                                  <span
+                                    title={ex.progression_summary || 'Progressione settimanale attiva'}
+                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-cyan-500/20 border border-cyan-500/40 text-[9px] font-black text-cyan-300 uppercase tracking-wide"
+                                  >
+                                    <Zap className="w-2.5 h-2.5 text-cyan-400" />
+                                    <span>Prog.</span>
+                                  </span>
+                                ) : (
+                                  <span
+                                    title="Nessuna progressione attiva — clicca l'icona progressione a destra per impostarla"
+                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-800/70 border border-slate-700/70 text-[9px] font-bold text-slate-500"
+                                  >
+                                    No prog.
                                   </span>
                                 )}
                               </div>
@@ -4252,7 +3656,7 @@ ${result.regole_adattamento || '-'}
                                   type="button"
                                   tabIndex={-1}
                                   onClick={() => unlinkExerciseFromGroup(globalIdx)}
-                                  className={`px-2 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1 text-[10px] font-black ${
+                                  className={`p-1.5 rounded-lg transition-colors cursor-pointer flex items-center justify-center shrink-0 ${
                                     groupInfo.groupType === 'superset'
                                       ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40 hover:bg-purple-500/30'
                                       : 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30'
@@ -4260,18 +3664,16 @@ ${result.regole_adattamento || '-'}
                                   title={`Scollega ${groupInfo.label} da ${groupInfo.groupType === 'superset' ? 'Super Serie / Jump Set' : 'Circuito'}`}
                                 >
                                   <Unlink2 className="w-3.5 h-3.5" />
-                                  <span>SS</span>
                                 </button>
                               ) : posInDay < totalInDay - 1 ? (
                                 <button
                                   type="button"
                                   tabIndex={-1}
                                   onClick={() => linkWithNextExercise(globalIdx)}
-                                  className="px-2 py-1 text-purple-300 bg-purple-500/10 border border-purple-500/30 hover:bg-purple-500/25 rounded-lg transition-all cursor-pointer flex items-center gap-1 text-[10px] font-black"
+                                  className="p-1.5 text-purple-300 bg-purple-500/10 border border-purple-500/30 hover:bg-purple-500/25 rounded-lg transition-all cursor-pointer flex items-center justify-center shrink-0"
                                   title="Collega in Jump Set / Super Serie con l'esercizio successivo (es. A1 + A2)"
                                 >
                                   <Link2 className="w-3.5 h-3.5" />
-                                  <span>+SS</span>
                                 </button>
                               ) : null}
 
@@ -4286,11 +3688,11 @@ ${result.regole_adattamento || '-'}
                                 className={`p-1.5 rounded-lg transition-all cursor-pointer ${
                                   ex.alternative_exercise && ex.alternative_exercise.trim()
                                     ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
-                                    : 'text-slate-500 opacity-50 group-hover/exrow:opacity-100 hover:text-white hover:bg-slate-800'
+                                    : 'text-slate-400 opacity-80 group-hover/exrow:opacity-100 hover:text-white hover:bg-slate-800'
                                 }`}
-                                title={ex.alternative_exercise ? `Alternativo: ${ex.alternative_exercise}` : 'Imposta esercizio alternativo'}
+                                title={ex.alternative_exercise ? `Alternativo: ${ex.alternative_exercise}` : 'Nessun esercizio alternativo — clicca per impostarlo'}
                               >
-                                <User className="w-3.5 h-3.5" />
+                                <ArrowLeftRight className="w-3.5 h-3.5" />
                               </button>
 
                               {/* Propaga Esercizio a Settimane Successive */}
@@ -4299,7 +3701,7 @@ ${result.regole_adattamento || '-'}
                                   type="button"
                                   tabIndex={-1}
                                   onClick={() => propagateExerciseToFutureWeeks(globalIdx)}
-                                  className="p-1.5 text-slate-500 opacity-50 group-hover/exrow:opacity-100 hover:text-cyan-300 hover:bg-cyan-950/40 rounded-lg transition-all cursor-pointer"
+                                  className="p-1.5 text-slate-400 opacity-80 group-hover/exrow:opacity-100 hover:text-cyan-300 hover:bg-cyan-950/40 rounded-lg transition-all cursor-pointer"
                                   title={`Applica questo esercizio a tutte le settimane successive (W${(ex.week_number || 1) + 1}..W${totalWeeks})`}
                                 >
                                   <FastForward className="w-3.5 h-3.5 text-cyan-400" />
@@ -4351,8 +3753,19 @@ ${result.regole_adattamento || '-'}
                           {isProgressionOpen && ex.name && (
                             <div className="p-3.5 bg-slate-950/95 rounded-xl border border-cyan-500/30 shadow-xl space-y-2 animate-in fade-in">
                               <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-                                <span className="text-xs font-bold text-cyan-300 flex items-center gap-1.5">
-                                  <Zap className="w-3.5 h-3.5 text-cyan-400" /> Progressione per "{ex.name}"
+                                <span className="text-xs font-bold text-cyan-300 flex items-center gap-2 flex-wrap">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <Zap className="w-3.5 h-3.5 text-cyan-400" /> Progressione per "{ex.name}"
+                                  </span>
+                                  {ex.progression_rule_id ? (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
+                                      Attiva
+                                    </span>
+                                  ) : (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">
+                                      Nessuna progressione attiva
+                                    </span>
+                                  )}
                                 </span>
                                 <button 
                                   type="button"
@@ -4447,9 +3860,18 @@ ${result.regole_adattamento || '-'}
               <div className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in">
                 <div className="bg-slate-900 border border-slate-700 rounded-2xl p-5 max-w-md w-full shadow-2xl space-y-3">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                      <User className="w-4 h-4 text-purple-400" />
-                      Esercizio Alternativo: {exercises[editingAltIndex]?.name || 'Esercizio'}
+                    <h4 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
+                      <ArrowLeftRight className="w-4 h-4 text-purple-400 shrink-0" />
+                      <span>Esercizio Alternativo: {exercises[editingAltIndex]?.name || 'Esercizio'}</span>
+                      {exercises[editingAltIndex]?.alternative_exercise?.trim() ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                          Attivo
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">
+                          Nessun alternativo
+                        </span>
+                      )}
                     </h4>
                     <button onClick={() => setEditingAltIndex(null)} className="text-slate-400 hover:text-white">
                       <X className="w-4 h-4" />
@@ -4494,7 +3916,7 @@ ${result.regole_adattamento || '-'}
         <div className="p-4 border-t border-[var(--color-panel-border)] bg-slate-900/50 flex justify-end gap-3 rounded-b-2xl">
           <button 
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             className="px-5 py-2.5 text-sm font-bold text-slate-300 hover:text-white transition-colors"
           >
             Annulla
@@ -4805,86 +4227,6 @@ ${result.regole_adattamento || '-'}
         );
       })()}
 
-      {/* Modale Conferma Modifica Template */}
-      {showTemplateUpdatePrompt && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-3xl p-6 shadow-2xl space-y-5 relative">
-            {!confirmGlobalOverwrite ? (
-              <>
-                <h3 className="text-lg font-black text-white text-center">Aggiornamento Template Globale</h3>
-                <p className="text-sm text-slate-300 text-center">
-                  Stai modificando un Template condiviso. Come vuoi applicare questi cambiamenti?
-                </p>
-                
-                <div className="space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmGlobalOverwrite(true)}
-                    disabled={isSaving}
-                    className="w-full p-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-left transition-colors"
-                  >
-                    <div className="font-bold text-white mb-1">Applica a tutti gli atleti attuali</div>
-                    <div className="text-xs text-slate-400">La modifica influenzerà le schede in corso di tutti gli atleti collegati.</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSave('NEW_ONLY')}
-                    disabled={isSaving}
-                    className="w-full p-4 rounded-xl bg-[var(--color-primary)]/10 hover:bg-[var(--color-primary)]/20 border border-[var(--color-primary)]/30 text-left transition-colors"
-                  >
-                    <div className="font-bold text-[var(--color-primary)] mb-1">Solo alle nuove assegnazioni</div>
-                    <div className="text-xs text-[var(--color-primary)]/70">Gli atleti attuali manterranno la versione precedente della scheda.</div>
-                  </button>
-                </div>
-
-                <div className="flex justify-center mt-2">
-                  <button
-                    onClick={() => {
-                      setShowTemplateUpdatePrompt(false);
-                      setConfirmGlobalOverwrite(false);
-                    }}
-                    disabled={isSaving}
-                    className="text-xs text-slate-500 hover:text-white font-bold"
-                  >
-                    Annulla
-                  </button>
-                </div>
-              </>
-            ) : (
-              <div className="space-y-4">
-                <div className="text-center">
-                  <span className="text-4xl mb-3 block">⚠️</span>
-                  <h3 className="text-lg font-black text-white">Sei sicuro?</h3>
-                </div>
-                <p className="text-sm text-slate-300 text-center bg-red-500/10 border border-red-500/20 p-4 rounded-xl">
-                  <strong>Attenzione:</strong> applicando le modifiche a tutti gli atleti, sovrascriverai anche le schede contrassegnate come 'Personalizzate'. Vuoi procedere?
-                </p>
-                
-                <div className="flex gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmGlobalOverwrite(false)}
-                    disabled={isSaving}
-                    className="flex-1 p-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold transition-colors"
-                  >
-                    Annulla
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSave('ALL')}
-                    disabled={isSaving}
-                    className="flex-1 p-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold transition-colors flex items-center justify-center gap-2"
-                  >
-                    {isSaving && <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />}
-                    Conferma e Sovrascrivi Tutto
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Finestra Dedicata per Descrizione & Obiettivi */}
       {isDescriptionModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-in fade-in duration-150">
@@ -4930,6 +4272,221 @@ ${result.regole_adattamento || '-'}
           </div>
         </div>
       )}
+
+      {/* ─── MODALE ESPLICITO "COPIA IN…" (GIORNO O INTERA SETTIMANA) ─── */}
+      {copyToModal.open && (() => {
+        const activeDayNorm = activeDay.trim().toLowerCase();
+        const sourceDayCount = exercises.filter(
+          (ex) =>
+            (ex.week_number || 1) === activeWeek &&
+            (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDayNorm
+        ).length;
+        const sourceWeekCount = exercises.filter(
+          (ex) => (ex.week_number || 1) === activeWeek
+        ).length;
+        const availableWeeks: number[] = [];
+        for (let w = 1; w <= totalWeeks; w += 1) {
+          if (w !== activeWeek) availableWeeks.push(w);
+        }
+        const getTargetCount = (w: number) =>
+          exercises.filter((ex) => {
+            if ((ex.week_number || 1) !== w) return false;
+            if (copyToModal.mode === 'week') return true;
+            return (ex.day_name || 'Giorno A').trim().toLowerCase() === activeDayNorm;
+          }).length;
+        const willOverwriteCount = copyToModal.replaceExisting
+          ? copyToModal.targetWeeks.reduce((sum, w) => sum + getTargetCount(w), 0)
+          : 0;
+        const sourceCount = copyToModal.mode === 'day' ? sourceDayCount : sourceWeekCount;
+
+        return (
+          <div className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-zinc-950 border border-zinc-800 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                    <FastForward className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-base font-black text-white">Copia in altre settimane</h3>
+                    <p className="text-xs text-zinc-400 truncate">
+                      Origine: <strong className="text-amber-300">Settimana {activeWeek}</strong>
+                      {copyToModal.mode === 'day' ? ` · ${activeDay}` : ' (tutti i giorni)'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCopyToModal((prev) => ({ ...prev, open: false }))}
+                  className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-900 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Scelta cosa copiare */}
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-zinc-900 border border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setCopyToModal((prev) => ({ ...prev, mode: 'day' }))}
+                  className={`px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                    copyToModal.mode === 'day'
+                      ? 'bg-amber-400 text-zinc-950 shadow-sm'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {activeDay} ({sourceDayCount} es.)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCopyToModal((prev) => ({ ...prev, mode: 'week' }))}
+                  className={`px-3 py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                    copyToModal.mode === 'week'
+                      ? 'bg-amber-400 text-zinc-950 shadow-sm'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  Settimana {activeWeek} ({sourceWeekCount} es.)
+                </button>
+              </div>
+
+              {/* Selezione settimane di destinazione */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    Settimane di destinazione
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {activeWeek < totalWeeks && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setQuickCopyTargets('next')}
+                          className="px-2 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] font-bold text-amber-300 cursor-pointer"
+                        >
+                          Prossima
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQuickCopyTargets('all_future')}
+                          className="px-2 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] font-bold text-zinc-300 cursor-pointer"
+                        >
+                          Tutte successive
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setQuickCopyTargets('clear')}
+                      className="px-2 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[10px] font-bold text-zinc-400 hover:text-white cursor-pointer"
+                    >
+                      Azzera
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto pr-1">
+                  {availableWeeks.map((w) => {
+                    const selected = copyToModal.targetWeeks.includes(w);
+                    const countInTarget = getTargetCount(w);
+                    return (
+                      <button
+                        key={w}
+                        type="button"
+                        onClick={() => toggleCopyTargetWeek(w)}
+                        className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
+                          selected
+                            ? 'bg-amber-500/15 border-amber-400 text-white'
+                            : 'bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-black">Sett. {w}</span>
+                          <span
+                            className={`w-3.5 h-3.5 rounded flex items-center justify-center text-[9px] font-black border ${
+                              selected
+                                ? 'bg-amber-400 border-amber-400 text-zinc-950'
+                                : 'border-zinc-600'
+                            }`}
+                          >
+                            {selected ? '✓' : ''}
+                          </span>
+                        </div>
+                        <span className="block text-[10px] text-zinc-500 mt-0.5">
+                          {countInTarget} es.
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Modalità: Sostituisci vs Aggiungi in coda */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setCopyToModal((prev) => ({ ...prev, replaceExisting: true }))}
+                  className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                    copyToModal.replaceExisting
+                      ? 'bg-amber-500/10 border-amber-400/70 text-white'
+                      : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:border-zinc-700'
+                  }`}
+                >
+                  <span className="text-xs font-black block">Sostituisci</span>
+                  <span className="text-[10px] text-zinc-400 block mt-0.5">
+                    Sovrascrive {copyToModal.mode === 'day' ? `"${activeDay}"` : 'la settimana'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCopyToModal((prev) => ({ ...prev, replaceExisting: false }))}
+                  className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                    !copyToModal.replaceExisting
+                      ? 'bg-amber-500/10 border-amber-400/70 text-white'
+                      : 'bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:border-zinc-700'
+                  }`}
+                >
+                  <span className="text-xs font-black block">Aggiungi in coda</span>
+                  <span className="text-[10px] text-zinc-400 block mt-0.5">
+                    Mantiene gli esercizi già presenti
+                  </span>
+                </button>
+              </div>
+
+              {willOverwriteCount > 0 && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center gap-2 text-[11px] text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    Verranno sostituiti <strong>{willOverwriteCount} esercizi</strong> già presenti nelle settimane selezionate.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setCopyToModal((prev) => ({ ...prev, open: false }))}
+                  className="px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-xs font-bold transition cursor-pointer"
+                >
+                  Annulla
+                </button>
+                <button
+                  type="button"
+                  disabled={copyToModal.targetWeeks.length === 0 || sourceCount === 0}
+                  onClick={handleConfirmCopyTo}
+                  className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-black transition disabled:opacity-40 cursor-pointer flex items-center gap-1.5"
+                >
+                  <FastForward className="w-3.5 h-3.5" />
+                  <span>
+                    Copia ora
+                    {copyToModal.targetWeeks.length > 0 ? ` (${copyToModal.targetWeeks.length})` : ''}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ─── MODALE DI CONFERMA ELIMINAZIONE GIORNO (AMBITO SETTIMANA VS TUTTO IL PROGRAMMA) ─── */}
       {dayToDeletePrompt && (

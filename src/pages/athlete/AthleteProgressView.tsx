@@ -19,21 +19,26 @@ import { useAthletes } from '../../context/AthletesContext';
 import { useMetrics } from '../../context/MetricsContext';
 import { useToast } from '../../context/ToastContext';
 import { AthleteMaxLift, AthleteProgressPhoto } from '../../types/metrics';
-import { MaxLiftsSection } from '../../components/metrics/MaxLiftsSection';
+import { MaxLiftsSection, matchCore1RMLift } from '../../components/metrics/MaxLiftsSection';
 import { AthleteMetricsTrendChart } from '../../components/metrics/AthleteMetricsTrendChart';
 import { GuidedMetricsCheckInModal } from '../../components/metrics/GuidedMetricsCheckInModal';
 import { AthleteNutritionDashboard } from '../../components/athlete/AthleteNutritionDashboard';
 import { AthleteNutritionEstimator } from '../../components/athlete/AthleteNutritionEstimator';
 import { BeforeAfterSection } from '../../components/metrics/BeforeAfterSection';
+import { AthleteWorkoutHistory } from '../../components/athlete/AthleteWorkoutHistory';
 
 interface AthleteProgressViewProps {
   targetAthleteId?: string;
+  isReadOnlyPreview?: boolean;
 }
 
-export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ targetAthleteId }) => {
+export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({
+  targetAthleteId,
+  isReadOnlyPreview = false,
+}) => {
   const { user } = useAuth();
   const { athletes } = useAthletes();
-  const { showSuccess, showError } = useToast();
+  const { showSuccess, showError, showWarning } = useToast();
   const {
     metrics,
     maxLifts,
@@ -51,6 +56,14 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
   const [overrideAthleteId, setOverrideAthleteId] = useState<string>('');
   const [isGuidedModalOpen, setIsGuidedModalOpen] = useState<boolean>(false);
   const [selectedPreviewPhoto, setSelectedPreviewPhoto] = useState<AthleteProgressPhoto | null>(null);
+
+  const openGuidedCheckIn = () => {
+    if (isReadOnlyPreview) {
+      showWarning('Modalità Anteprima (Sola Lettura)', 'Non puoi inserire check-in o foto al posto del cliente.');
+      return;
+    }
+    setIsGuidedModalOpen(true);
+  };
 
   // Risoluzione ID Atleta
   const athleteId = useMemo(() => {
@@ -121,13 +134,15 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
     return getAthleteProgressPhotos(athleteId);
   }, [athleteId, getAthleteProgressPhotos]);
 
-  // Migliori PR per Esercizio dell'atleta
+  // Migliori PR sui 7 esercizi fondamentali dell'atleta
   const topPRs = useMemo(() => {
     const map = new Map<string, AthleteMaxLift>();
     maxLifts
-      .filter(l => String(l.athlete_id) === String(athleteId))
-      .forEach(lift => {
-        const key = lift.exercise_name.trim().toLowerCase();
+      .filter((l) => String(l.athlete_id) === String(athleteId))
+      .forEach((lift) => {
+        const coreDef = matchCore1RMLift(lift.exercise_name);
+        if (!coreDef) return;
+        const key = `core_${coreDef.id}`;
         const existing = map.get(key);
         if (!existing || lift.calculated_1rm > existing.calculated_1rm) {
           map.set(key, lift);
@@ -154,21 +169,21 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
   };
 
   return (
-    <div className="space-y-4 sm:space-y-6 pb-32 font-sans">
+    <div className="space-y-4 sm:space-y-5 pb-4 font-sans">
       {/* Intestazione Pagina */}
-      <div className="space-y-1">
-        <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">I Tuoi Progressi & Record</h2>
-        <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 font-medium">
-          Monitora la tua evoluzione fisica, i check periodici, il piano nutrizionale e i record di forza.
+      <div className="space-y-0.5">
+        <h2 className="text-xl sm:text-2xl font-black text-[var(--color-text)] tracking-tight">Progressi & Record</h2>
+        <p className="text-xs sm:text-sm text-[var(--color-text-muted)]">
+          Evoluzione fisica, check periodici, piano nutrizionale e record di forza.
         </p>
       </div>
 
       {/* SELETTORE ATLETA PER MODALITÀ COACH O ANTEPRIMA */}
       {(!user?.athleteId || user?.role === 'owner' || user?.role === 'coach') && athletes.length > 0 && !targetAthleteId && (
-        <div className="bg-[var(--color-panel)] border border-[var(--color-primary)]/40 p-3 sm:p-3.5 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 shadow-xs">
+        <div className="bg-[var(--color-panel)] border border-[var(--color-primary)]/40 p-3 sm:p-3.5 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 shadow-sm">
           <div className="flex items-center gap-2">
             <User className="w-4 h-4 text-[var(--color-primary)] shrink-0" />
-            <span className="text-xs font-extrabold text-slate-900 dark:text-white">Visualizzazione Atleta:</span>
+            <span className="text-xs font-bold text-[var(--color-text)]">Visualizzazione Atleta</span>
           </div>
           <select
             value={athleteId || ''}
@@ -185,21 +200,21 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
       )}
 
       {/* RIEPILOGO RAPIDO CARD (KPI) PER SMARTPHONE */}
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+      <div className="grid grid-cols-2 gap-3">
         {/* Peso Attuale */}
-        <div className="bg-[var(--color-panel)] border border-[var(--color-panel-border)] p-3.5 sm:p-4 rounded-2xl shadow-xs flex flex-col justify-between">
+        <div className="bg-[var(--color-panel)] border border-[var(--color-panel-border)] p-4 rounded-2xl shadow-sm flex flex-col justify-between">
           <div>
-            <div className="flex justify-between items-center text-slate-600 dark:text-slate-400 text-[11px] font-extrabold uppercase tracking-wider mb-1">
-              <span>Peso Attuale</span>
-              <Scale className="w-3.5 h-3.5 text-amber-500 dark:text-[var(--color-primary)]" />
+            <div className="flex justify-between items-center text-[var(--color-text-muted)] text-[11px] font-bold mb-1.5">
+              <span>Peso attuale</span>
+              <Scale className="w-3.5 h-3.5 text-[var(--color-primary)]" />
             </div>
             <div className="flex items-baseline gap-1.5 sm:gap-2">
-              <span className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white font-mono">
+              <span className="text-xl sm:text-2xl font-black text-[var(--color-text)] font-mono">
                 {latestMetric?.weight_kg ? `${latestMetric.weight_kg} kg` : '—'}
               </span>
               {weightDelta !== null && (
                 <span
-                  className={`text-[10px] sm:text-[11px] font-extrabold flex items-center ${
+                  className={`text-[10px] sm:text-[11px] font-bold flex items-center ${
                     weightDelta <= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'
                   }`}
                 >
@@ -210,15 +225,15 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
             </div>
           </div>
 
-          <div className="mt-2 pt-2 border-t border-[var(--color-border)] flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 truncate">
+          <div className="mt-2.5 pt-2 border-t border-[var(--color-border)] flex items-center justify-between">
+            <span className="text-[11px] font-medium text-[var(--color-text-muted)] truncate">
               {latestMetric ? formatFriendlyDate(latestMetric.date) : 'Nessuna pesata'}
             </span>
             {!latestMetric && (
               <button
                 type="button"
-                onClick={() => setIsGuidedModalOpen(true)}
-                className="text-[11px] font-black text-amber-600 dark:text-[var(--color-primary)] hover:underline cursor-pointer"
+                onClick={openGuidedCheckIn}
+                className="text-[11px] font-bold text-amber-700 dark:text-[var(--color-primary)] hover:underline cursor-pointer"
               >
                 + Registra
               </button>
@@ -227,19 +242,19 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
         </div>
 
         {/* Miglior PR */}
-        <div className="bg-[var(--color-panel)] border border-[var(--color-panel-border)] p-3.5 sm:p-4 rounded-2xl shadow-xs flex flex-col justify-between">
+        <div className="bg-[var(--color-panel)] border border-[var(--color-panel-border)] p-4 rounded-2xl shadow-sm flex flex-col justify-between">
           <div>
-            <div className="flex justify-between items-center text-slate-600 dark:text-slate-400 text-[11px] font-extrabold uppercase tracking-wider mb-1">
+            <div className="flex justify-between items-center text-[var(--color-text-muted)] text-[11px] font-bold mb-1.5">
               <span>Miglior 1RM</span>
-              <Award className="w-3.5 h-3.5 text-amber-500 dark:text-[var(--color-primary)]" />
+              <Award className="w-3.5 h-3.5 text-[var(--color-primary)]" />
             </div>
-            <span className="text-xl sm:text-2xl font-black text-amber-600 dark:text-[var(--color-primary)] font-mono truncate block">
+            <span className="text-xl sm:text-2xl font-black text-amber-700 dark:text-[var(--color-primary)] font-mono truncate block">
               {topPRs.length > 0 ? `${topPRs[0].calculated_1rm} kg` : '—'}
             </span>
           </div>
 
-          <div className="mt-2 pt-2 border-t border-[var(--color-border)] flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 truncate max-w-[110px] sm:max-w-[140px]">
+          <div className="mt-2.5 pt-2 border-t border-[var(--color-border)] flex items-center justify-between">
+            <span className="text-[11px] font-medium text-[var(--color-text-muted)] truncate max-w-[110px] sm:max-w-[140px]">
               {topPRs.length > 0 ? topPRs[0].exercise_name : 'Nessun record'}
             </span>
             {topPRs.length === 0 && (
@@ -371,7 +386,7 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
               {/* Pulsante CTA Primario per Check-in Guidato (Full width su mobile) */}
               <button
                 type="button"
-                onClick={() => setIsGuidedModalOpen(true)}
+                onClick={openGuidedCheckIn}
                 className={`w-full sm:w-auto flex items-center justify-center gap-2 px-5 py-3 sm:py-3.5 rounded-2xl font-black text-xs sm:text-sm transition-all cursor-pointer shrink-0 shadow-lg active:scale-95 force-text-white ${
                   scheduleState.isOverdue
                     ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-rose-600/30 animate-pulse'
@@ -423,7 +438,7 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
           {/* 2. Grafico di Trend & Progressione Corporea Ottimizzato Mobile */}
           <AthleteMetricsTrendChart
             metrics={sortedMetrics}
-            onOpenCheckIn={() => setIsGuidedModalOpen(true)}
+            onOpenCheckIn={openGuidedCheckIn}
           />
 
           {/* 3. Galleria Foto Progressi (Se presenti) */}
@@ -431,7 +446,7 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
             <div className="p-4 sm:p-6 rounded-3xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] space-y-3.5 shadow-md">
               <div className="flex items-center justify-between border-b border-[var(--color-border)] pb-3">
                 <h4 className="text-xs sm:text-sm font-black text-[var(--color-text)] flex items-center gap-2">
-                  <Camera className="w-4 h-4 text-purple-500" />
+                  <Camera className="w-4 h-4 text-[var(--color-primary)]" />
                   Galleria Foto Progressi ({progressPhotos.length})
                 </h4>
                 <span className="text-[10px] text-[var(--color-text-muted)]">Confronto visivo</span>
@@ -443,7 +458,7 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
                     key={photo.id}
                     type="button"
                     onClick={() => setSelectedPreviewPhoto(photo)}
-                    className="relative rounded-2xl overflow-hidden aspect-[3/4] border border-[var(--color-border)] bg-slate-900 group shadow-sm flex flex-col justify-between cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    className="relative rounded-2xl overflow-hidden aspect-[3/4] border border-[var(--color-border)] bg-[var(--color-surface-strong)] group shadow-sm flex flex-col justify-between cursor-pointer text-left focus:outline-none focus:ring-2 focus:ring-amber-400"
                   >
                     <img
                       src={photo.image_url}
@@ -489,7 +504,7 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
               </h4>
               <button
                 type="button"
-                onClick={() => setIsGuidedModalOpen(true)}
+                onClick={openGuidedCheckIn}
                 className="text-xs font-bold text-[var(--color-primary)] hover:underline flex items-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" /> Nuovo Check
@@ -556,6 +571,10 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
                       <button
                         type="button"
                         onClick={() => {
+                          if (isReadOnlyPreview) {
+                            showWarning('Modalità Anteprima (Sola Lettura)', 'Non puoi eliminare misurazioni del cliente.');
+                            return;
+                          }
                           const formattedDate = m.date ? new Date(m.date).toLocaleDateString('it-IT') : '';
                           if (window.confirm(`Vuoi davvero eliminare la misurazione del ${formattedDate}?`)) {
                             deleteMetric(m.id, { athleteId: m.athlete_id, date: m.date?.slice(0, 10) }).then((res) => {
@@ -632,9 +651,16 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({ target
         </div>
       )}
 
-      {/* ─── TAB 3: RECORD PERSONALI & MASSIMALI ──────────────────────── */}
+      {/* ─── TAB 3: RECORD PERSONALI, MASSIMALI & STORICO CARICHI ─────── */}
       {activeTab === 'records' && athleteId && (
-        <MaxLiftsSection athleteId={athleteId} athleteName={currentAthlete?.fullName || user?.email || 'Atleta'} isCoachView={false} />
+        <div className="space-y-4 sm:space-y-5">
+          <MaxLiftsSection athleteId={athleteId} athleteName={currentAthlete?.fullName || user?.email || 'Atleta'} isCoachView={false} />
+          <AthleteWorkoutHistory
+            athleteId={athleteId}
+            defaultExpanded={true}
+            defaultView="exercises"
+          />
+        </div>
       )}
 
       {/* ─── TAB 4: FOTO PRIMA & DOPO ─────────────────────────────────── */}

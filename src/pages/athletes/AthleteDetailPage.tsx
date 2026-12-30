@@ -44,6 +44,7 @@ import { useMetrics } from '../../context/MetricsContext';
 import { useWorkouts } from '../../context/WorkoutsContext';
 import { useApp } from '../../context/AppContext';
 import { useNutrition } from '../../context/NutritionContext';
+import { useCoachPreview } from '../../context/CoachPreviewContext';
 import { getSignedMedicalCertificateUrl } from '../../lib/storage';
 import { AthleteStatusBadge, PaymentStatusBadge, contactChannelLabel, acquisitionSourceLabel } from '../../components/athletes/AthleteBadges';
 import { SubscriptionsTab } from '../../components/athletes/SubscriptionsTab';
@@ -303,6 +304,7 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
   const { allAssignedWorkouts = [], coachTemplates = [], unassignWorkoutFromAthlete } = useWorkouts();
   const { setActiveTab: setAppActiveTab } = useApp();
   const { showSuccess, showError } = useToast();
+  const { canUseCoachPreview, enterPreview } = useCoachPreview();
 
   const [activeTab, setActiveTab] = useState<DetailTab>('panoramica');
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
@@ -935,8 +937,20 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
             </div>
           </div>
 
-          {/* CTA — solo 2 primarie + overflow menu */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* CTA — Vedi come Atleta + Modifica + overflow menu */}
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {canUseCoachPreview && (
+              <button
+                type="button"
+                onClick={() => enterPreview(athlete.id)}
+                className="flex items-center gap-2 px-3.5 py-2.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 rounded-xl text-xs font-black transition-all shadow-lg cursor-pointer"
+                title="Apri il Portale Atleta in modalità anteprima sola lettura per questo cliente"
+              >
+                <Eye className="w-4 h-4 text-amber-400" />
+                <span>Vedi come Atleta</span>
+              </button>
+            )}
+
             {/* CTA Primaria: Modifica */}
             <button
               onClick={() => { setEditModalSection('anagrafica'); setIsEditModalOpen(true); }}

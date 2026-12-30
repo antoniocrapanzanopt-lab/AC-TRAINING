@@ -17,9 +17,12 @@ import {
   ExternalLink,
   Layers,
   Check,
+  TrendingUp,
 } from 'lucide-react';
 import { useExercises } from '../../context/ExercisesContext';
+import { useWorkouts } from '../../context/WorkoutsContext';
 import { useToast } from '../../context/ToastContext';
+import { supabase } from '../../lib/supabase';
 import {
   ExerciseItem,
   ExerciseCategory,
@@ -189,8 +192,19 @@ const RowMenu: React.FC<RowMenuProps> = ({ exercise, onOpen, onEdit, onDelete })
 // ─── Pagina Principale ─────────────────────────────────────────────────────────
 
 export const ExercisesPage: React.FC = () => {
-  const { exercises, loading, deleteExercise } = useExercises();
+  const { exercises, loading, updateExercise, deleteExercise } = useExercises();
+  const { allAssignedWorkouts } = useWorkouts();
   const { showSuccess, showError } = useToast();
+
+  // Stato ordinamento per utilizzo nelle schede attive
+  const [sortBy, setSortBy] = useState<'default' | 'most_used'>('default');
+  const [usageCountByExerciseId, setUsageCountByExerciseId] = useState<Map<string, number>>(new Map());
+  const [isLoadingUsage, setIsLoadingUsage] = useState(false);
+
+  // Stato rapido aggiunta/modifica link YouTube dalla riga
+  const [quickVideoExercise, setQuickVideoExercise] = useState<ExerciseItem | null>(null);
+  const [quickVideoUrl, setQuickVideoUrl] = useState('');
+  const [isSavingQuickVideo, setIsSavingQuickVideo] = useState(false);
 
   // ─── Visualizzazione & Ricerca ──────────────────────────────────────────────
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
@@ -251,11 +265,99 @@ export const ExercisesPage: React.FC = () => {
     return ex.target_specifico || ex.muscoli_coinvolti?.find(m => m.ruolo === 'Target')?.muscolo;
   };
 
+  // ─── Calcolo utilizzo esercizi nelle schede attive ─────────────────────────
+  useEffect(() => {
+    const activeWorkoutIds = Array.from(
+      new Set(
+        allAssignedWorkouts
+          .filter((a) => a.is_active && Boolean(a.workout_id))
+          .map((a) => a.workout_id)
+      )
+    );
+
+    if (activeWorkoutIds.length === 0 || exercises.length === 0) {
+      setUsageCountByExerciseId(new Map());
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadUsageCounts = async () => {
+      setIsLoadingUsage(true);
+      try {
+        const idById = new Set(exercises.map((ex) => ex.id));
+        const idByName = new Map<string, string>();
+        for (const ex of exercises) {
+          const norm = ex.name.trim().toLowerCase();
+          if (norm && !idByName.has(norm)) {
+            idByName.set(norm, ex.id);
+          }
+        }
+
+        const workoutsByExercise = new Map<string, Set<string>>();
+        const CHUNK_SIZE = 40;
+        const PAGE_SIZE = 1000;
+
+        for (let i = 0; i < activeWorkoutIds.length; i += CHUNK_SIZE) {
+          const chunk = activeWorkoutIds.slice(i, i + CHUNK_SIZE);
+          let offset = 0;
+
+          while (!cancelled) {
+            const { data, error } = await supabase
+              .from('workout_exercises')
+              .select('workout_id, exercise_catalog_id, name')
+              .in('workout_id', chunk)
+              .eq('week_number', 1)
+              .range(offset, offset + PAGE_SIZE - 1);
+
+            if (error || !data) break;
+
+            for (const row of data) {
+              const catalogId =
+                typeof row.exercise_catalog_id === 'string' && idById.has(row.exercise_catalog_id)
+                  ? row.exercise_catalog_id
+                  : null;
+              const normName = typeof row.name === 'string' ? row.name.trim().toLowerCase() : '';
+              const matchedId = catalogId || (normName ? idByName.get(normName) : undefined);
+              if (!matchedId || typeof row.workout_id !== 'string') continue;
+
+              let set = workoutsByExercise.get(matchedId);
+              if (!set) {
+                set = new Set<string>();
+                workoutsByExercise.set(matchedId, set);
+              }
+              set.add(row.workout_id);
+            }
+
+            if (data.length < PAGE_SIZE) break;
+            offset += PAGE_SIZE;
+          }
+        }
+
+        if (!cancelled) {
+          const counts = new Map<string, number>();
+          workoutsByExercise.forEach((set, exId) => {
+            counts.set(exId, set.size);
+          });
+          setUsageCountByExerciseId(counts);
+        }
+      } finally {
+        if (!cancelled) setIsLoadingUsage(false);
+      }
+    };
+
+    void loadUsageCounts();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [allAssignedWorkouts, exercises]);
+
   // ─── Filtro Esercizi ────────────────────────────────────────────────────────
   const filteredExercises = useMemo(() => {
     const q = searchTerm.toLowerCase().trim();
 
-    return exercises.filter(ex => {
+    const filtered = exercises.filter(ex => {
       // 1. Ricerca testo
       if (q) {
         const targetMuscle = (getTargetMuscle(ex) || '').toLowerCase();
@@ -296,6 +398,16 @@ export const ExercisesPage: React.FC = () => {
 
       return true;
     });
+
+    if (sortBy === 'most_used') {
+      return [...filtered].sort((a, b) => {
+        const diff = (usageCountByExerciseId.get(b.id) || 0) - (usageCountByExerciseId.get(a.id) || 0);
+        if (diff !== 0) return diff;
+        return a.name.localeCompare(b.name, 'it');
+      });
+    }
+
+    return filtered;
   }, [
     exercises,
     searchTerm,
@@ -309,6 +421,8 @@ export const ExercisesPage: React.FC = () => {
     selectedPlane,
     selectedBilaterality,
     selectedVideo,
+    sortBy,
+    usageCountByExerciseId,
   ]);
 
   // Conteggio filtri avanzati attivi
@@ -340,6 +454,39 @@ export const ExercisesPage: React.FC = () => {
     setSelectedBilaterality('Tutti');
     setSelectedScheda('Tutti');
     setSelectedVideo('Tutti');
+  };
+
+  const videoStats = useMemo(() => {
+    const withVideo = exercises.filter((e) => Boolean(e.video_url && e.video_url.trim())).length;
+    return {
+      withVideo,
+      withoutVideo: Math.max(0, exercises.length - withVideo),
+    };
+  }, [exercises]);
+
+  const handleSaveQuickVideo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickVideoExercise) return;
+    const trimmed = quickVideoUrl.trim();
+    if (trimmed && !/^https?:\/\//i.test(trimmed)) {
+      showError('Inserisci un link valido che inizi con https:// (es. link YouTube o Shorts).');
+      return;
+    }
+    setIsSavingQuickVideo(true);
+    try {
+      const res = await updateExercise(quickVideoExercise.id, {
+        video_url: trimmed || undefined,
+      });
+      if (res.success) {
+        showSuccess(trimmed ? 'Video salvato!' : 'Video rimosso', quickVideoExercise.name);
+        setQuickVideoExercise(null);
+        setQuickVideoUrl('');
+      } else {
+        showError(res.error || 'Errore nel salvataggio del video');
+      }
+    } finally {
+      setIsSavingQuickVideo(false);
+    }
   };
 
   // ─── Handlers ───────────────────────────────────────────────────────────────
@@ -396,6 +543,64 @@ export const ExercisesPage: React.FC = () => {
           <p className="text-xs text-slate-400 mt-0.5">
             Database biomeccanico per la creazione e programmazione schede
           </p>
+          {/* Filtri rapidi stato video YouTube */}
+          <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+            <button
+              type="button"
+              onClick={() => setSelectedVideo('Tutti')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                selectedVideo === 'Tutti'
+                  ? 'bg-amber-400 text-zinc-950 border-amber-400 font-black'
+                  : 'bg-zinc-900/70 text-zinc-400 border-zinc-800 hover:text-white'
+              }`}
+            >
+              Tutti ({exercises.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedVideo('senza_video')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                selectedVideo === 'senza_video'
+                  ? 'bg-red-500/20 text-red-300 border-red-500/50 font-black'
+                  : 'bg-zinc-900/70 text-zinc-400 border-zinc-800 hover:text-red-300'
+              }`}
+            >
+              <span>Senza video ({videoStats.withoutVideo})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedVideo('con_video')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                selectedVideo === 'con_video'
+                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 font-black'
+                  : 'bg-zinc-900/70 text-zinc-400 border-zinc-800 hover:text-amber-300'
+              }`}
+            >
+              <Video className="w-3 h-3" />
+              <span>Con video ({videoStats.withVideo})</span>
+            </button>
+            <div className="w-px h-4 bg-zinc-800 mx-0.5 hidden sm:block" />
+            <button
+              type="button"
+              onClick={() => setSortBy((prev) => (prev === 'most_used' ? 'default' : 'most_used'))}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                sortBy === 'most_used'
+                  ? 'bg-amber-400 text-zinc-950 border-amber-400 font-black'
+                  : 'bg-zinc-900/70 text-zinc-400 border-zinc-800 hover:text-amber-300'
+              }`}
+              title="Ordina dagli esercizi più presenti nelle schede attive (ottimo per registrare prima i video prioritari)"
+            >
+              <TrendingUp className="w-3 h-3" />
+              <span>
+                Più usati
+                {isLoadingUsage
+                  ? '…'
+                  : usageCountByExerciseId.size > 0
+                  ? ` (${usageCountByExerciseId.size})`
+                  : ''}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* CTA Buttons */}
@@ -768,6 +973,7 @@ export const ExercisesPage: React.FC = () => {
               <tbody className="divide-y divide-slate-800/50 text-xs">
                 {filteredExercises.map(ex => {
                   const targetMuscle = getTargetMuscle(ex);
+                  const usageCount = usageCountByExerciseId.get(ex.id) || 0;
 
                   return (
                     <tr
@@ -777,9 +983,16 @@ export const ExercisesPage: React.FC = () => {
                     >
                       {/* 1. Nome Esercizio */}
                       <td className="px-5 py-3.5">
-                        <span className="font-bold text-white group-hover:text-[var(--color-primary)] transition-colors block">
-                          {ex.name}
-                        </span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-white group-hover:text-[var(--color-primary)] transition-colors">
+                            {ex.name}
+                          </span>
+                          {usageCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-zinc-900 border border-amber-500/30 text-amber-300 text-[10px] font-bold whitespace-nowrap">
+                              {usageCount} {usageCount === 1 ? 'scheda' : 'schede'}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* 2. Distretto */}
@@ -832,16 +1045,42 @@ export const ExercisesPage: React.FC = () => {
                       {/* 7. Video */}
                       <td className="px-2 py-3.5 text-center" onClick={e => e.stopPropagation()}>
                         {ex.video_url ? (
-                          <a
-                            href={ex.video_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex p-1 rounded-md text-blue-400 hover:bg-blue-500/10 transition-colors"
-                            title="Guarda Video Tutorial"
+                          <div className="inline-flex items-center gap-1">
+                            <a
+                              href={ex.video_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex p-1 rounded-md text-amber-400 hover:bg-amber-500/15 transition-colors"
+                              title="Guarda Video YouTube"
+                            >
+                              <Video className="w-3.5 h-3.5" />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuickVideoExercise(ex);
+                                setQuickVideoUrl(ex.video_url || '');
+                              }}
+                              className="inline-flex p-1 rounded-md text-slate-500 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                              title="Modifica link video"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuickVideoExercise(ex);
+                              setQuickVideoUrl('');
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-900 hover:bg-amber-400/15 border border-zinc-800 hover:border-amber-400/40 text-[10px] font-bold text-zinc-400 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                            title="Incolla link YouTube / Shorts"
                           >
-                            <Video className="w-3.5 h-3.5" />
-                          </a>
-                        ) : null}
+                            <Plus className="w-3 h-3" />
+                            <span>Video</span>
+                          </button>
+                        )}
                       </td>
 
                       {/* 8. Menu Azioni ⋮ */}
@@ -872,6 +1111,7 @@ export const ExercisesPage: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredExercises.map(ex => {
             const targetMuscle = getTargetMuscle(ex);
+            const usageCount = usageCountByExerciseId.get(ex.id) || 0;
 
             return (
               <div
@@ -891,6 +1131,11 @@ export const ExercisesPage: React.FC = () => {
                       {ex.ruolo_esercizio && (
                         <span className="px-2 py-0.5 bg-sky-500/10 text-sky-400 text-[10px] font-medium rounded-md border border-sky-500/20">
                           {ex.ruolo_esercizio}
+                        </span>
+                      )}
+                      {usageCount > 0 && (
+                        <span className="px-2 py-0.5 bg-zinc-900 border border-amber-500/30 text-amber-300 text-[10px] font-bold rounded-md whitespace-nowrap">
+                          {usageCount} {usageCount === 1 ? 'scheda' : 'schede'}
                         </span>
                       )}
                     </div>
@@ -1024,6 +1269,69 @@ export const ExercisesPage: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ── MODAL RAPIDO LINK VIDEO YOUTUBE / SHORTS ──────────────────────── */}
+      {quickVideoExercise && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <form
+            onSubmit={handleSaveQuickVideo}
+            className="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-2xl p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+                  <Video className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-black text-white truncate">Link Video YouTube</h3>
+                  <p className="text-xs text-zinc-400 truncate">{quickVideoExercise.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickVideoExercise(null)}
+                className="p-1 text-zinc-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-zinc-400 uppercase tracking-wider mb-1">
+                URL YouTube, youtu.be o Shorts
+              </label>
+              <input
+                type="url"
+                value={quickVideoUrl}
+                onChange={(e) => setQuickVideoUrl(e.target.value)}
+                placeholder="https://youtube.com/shorts/... oppure https://youtu.be/..."
+                autoFocus
+                className="w-full px-3 py-2.5 rounded-xl bg-zinc-900 border border-zinc-800 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500"
+              />
+              <p className="text-[11px] text-zinc-500 mt-1">
+                Lascia vuoto e salva se vuoi rimuovere il video.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setQuickVideoExercise(null)}
+                className="px-4 py-2 text-xs font-bold text-zinc-400 hover:text-white cursor-pointer"
+              >
+                Annulla
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingQuickVideo}
+                className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 font-black text-xs transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                {isSavingQuickVideo ? 'Salvataggio...' : 'Salva Video'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
