@@ -32,7 +32,9 @@ import {
 import { PwaInstallBanner } from '../../components/pwa/PwaInstallBanner';
 import { SessionRow } from '../../components/athlete/AthleteWorkoutHistory';
 import { AthleteQuestionnaireWizard } from '../../components/questionnaires/AthleteQuestionnaireWizard';
+import { AthleteAdherenceCard } from '../../components/athlete/AthleteAdherenceCard';
 import { getAthleteOnboardingResponse } from '../../services/questionnaireService';
+import { fetchAthleteAdherenceData, AdherenceScoreResult } from '../../services/adherenceService';
 import { AthleteOnboardingRecord } from '../../types/questionnaire';
 import { Sparkles } from 'lucide-react';
 import { ContractSignatureModal } from '../../components/contract/ContractSignatureModal';
@@ -607,12 +609,52 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
   const [isLoadingContract, setIsLoadingContract] = useState<boolean>(true);
   const [isContractModalOpen, setIsContractModalOpen] = useState<boolean>(false);
 
-  // Caricamento in background non bloccante di Onboarding & Contratto
+  const [adherenceData, setAdherenceData] = useState<AdherenceScoreResult | null>(() => {
+    if (typeof window !== 'undefined' && athleteId) {
+      try {
+        const saved = localStorage.getItem(`ac_cached_adherence_${athleteId}`);
+        if (saved) return JSON.parse(saved);
+      } catch {}
+    }
+    return null;
+  });
+  const [isLoadingAdherence, setIsLoadingAdherence] = useState<boolean>(false);
+  const [isUpdatingAdherence, setIsUpdatingAdherence] = useState<boolean>(false);
+
+  // Caricamento in background non bloccante di Indice Aderenza, Onboarding & Contratto
   useEffect(() => {
     if (!athleteId) return;
     let isMounted = true;
 
-    // 1. Caricamento differito del questionario onboarding (dopo 300ms)
+    // 1. Revalidazione silenziosa Indice Aderenza in background
+    const loadAdherence = (isBackground = true, force = false) => {
+      if (isBackground) {
+        setIsUpdatingAdherence(true);
+      } else if (!adherenceData) {
+        setIsLoadingAdherence(true);
+      }
+
+      fetchAthleteAdherenceData(athleteId, force)
+        .then((data) => {
+          if (isMounted) {
+            setAdherenceData(data);
+            try {
+              localStorage.setItem(`ac_cached_adherence_${athleteId}`, JSON.stringify(data));
+            } catch {}
+          }
+        })
+        .catch((e) => console.warn('[AthleteDashboard] Errore aderenza background:', e))
+        .finally(() => {
+          if (isMounted) {
+            setIsLoadingAdherence(false);
+            setIsUpdatingAdherence(false);
+          }
+        });
+    };
+
+    loadAdherence(Boolean(adherenceData), false);
+
+    // 2. Caricamento differito del questionario onboarding (dopo 300ms)
     const onboardingTimer = setTimeout(() => {
       setIsLoadingOnboarding(true);
       getAthleteOnboardingResponse(athleteId)
@@ -625,7 +667,7 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
         });
     }, 300);
 
-    // 2. Caricamento contratto firmato & stato versione attiva
+    // 3. Caricamento contratto firmato & stato versione attiva
     getAthleteContractStatus(athleteId)
       .then((status) => {
         if (isMounted) {
@@ -650,9 +692,19 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
         }
       });
 
+    const handleAdherenceRefresh = () => loadAdherence(true, true);
+    window.addEventListener('athlete_draft_updated', handleAdherenceRefresh);
+    window.addEventListener('pending_sync_queue_updated', handleAdherenceRefresh);
+    window.addEventListener('athlete_workout_completed', handleAdherenceRefresh);
+    window.addEventListener('athlete_workout_skipped', handleAdherenceRefresh);
+
     return () => {
       isMounted = false;
       clearTimeout(onboardingTimer);
+      window.removeEventListener('athlete_draft_updated', handleAdherenceRefresh);
+      window.removeEventListener('pending_sync_queue_updated', handleAdherenceRefresh);
+      window.removeEventListener('athlete_workout_completed', handleAdherenceRefresh);
+      window.removeEventListener('athlete_workout_skipped', handleAdherenceRefresh);
     };
   }, [athleteId]);
 
@@ -1354,7 +1406,16 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
         </div>
       )}
 
-      {/* ─── 2. BANNER MODALITÀ OFFLINE E CODA SINCRONIZZAZIONE ─── */}
+      {/* ─── 2. INDICE ADERENZA HERO CARD ─── */}
+      {adherenceData && (
+        <AthleteAdherenceCard
+          adherence={adherenceData}
+          loading={isLoadingAdherence}
+          isUpdating={isUpdatingAdherence}
+        />
+      )}
+
+      {/* ─── 3. BANNER MODALITÀ OFFLINE E CODA SINCRONIZZAZIONE ─── */}
       {!isOnline && (
         <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between text-xs text-amber-300 shadow-sm">
           <div className="flex items-center gap-2.5">

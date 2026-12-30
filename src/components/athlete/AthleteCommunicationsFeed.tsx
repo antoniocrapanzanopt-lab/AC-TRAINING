@@ -351,62 +351,93 @@ export const AthleteCommunicationsFeed: React.FC<AthleteCommunicationsFeedProps>
         {athleteBroadcasts.map((b) => {
           const recipientStatus = b.recipients?.find(r => r.athleteId === athleteId);
           const isConfirmed = recipientStatus?.status === 'confirmed';
+          const isRead = recipientStatus?.status === 'read' || isConfirmed;
+          const isUnread = !isRead;
 
-          // Estrai anteprima messaggio pulita
-          const cleanSnippet = b.message
-            ? b.message.replace(/^#+\s+/gm, '').replace(/\*\*/g, '').slice(0, 140)
+          // Estrai anteprima messaggio pulita (aggiunge ellissi solo se troncato)
+          const rawClean = b.message
+            ? b.message.replace(/^#+\s+/gm, '').replace(/[#*_`]/g, '').replace(/\s+/g, ' ').trim()
             : '';
+          const cleanSnippet = rawClean.length > 140 ? `${rawClean.slice(0, 140).trim()}…` : rawClean;
 
           return (
-            <div
+            <button
               key={b.id}
+              type="button"
               onClick={() => setSelectedBroadcastModal(b)}
-              className="p-4 sm:p-5 rounded-2xl bg-[var(--color-panel)] border border-[var(--color-border)] hover:border-cyan-400/50 shadow-sm space-y-3 relative overflow-hidden cursor-pointer group transition-all"
+              className={`w-full text-left p-4 sm:p-5 rounded-3xl bg-[var(--color-panel)] border transition-all duration-200 cursor-pointer group relative overflow-hidden shadow-md active:scale-[0.995] ${
+                isUnread
+                  ? 'border-cyan-400/40 hover:border-cyan-400/70'
+                  : 'border-[var(--color-panel-border)] hover:border-cyan-400/40'
+              }`}
             >
-              {/* Header card pulito: solo nome coach e data */}
-              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[var(--color-border)]">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-7 h-7 rounded-full bg-cyan-400/15 border border-cyan-400/30 flex items-center justify-center text-[11px] font-black text-cyan-500 dark:text-cyan-400 shrink-0">
-                    AC
+              {/* Barra accent laterale per i non letti */}
+              {isUnread && (
+                <>
+                  <div className="absolute left-0 top-4 bottom-4 w-[3px] rounded-r-full bg-cyan-400 shadow-[0_0_12px_rgba(34,211,238,0.65)]" />
+                  <div className="hidden dark:block pointer-events-none absolute -top-10 -right-10 w-36 h-36 rounded-full bg-cyan-400/[0.07] blur-2xl" />
+                </>
+              )}
+
+              <div className={`space-y-3 relative ${isUnread ? 'pl-1.5' : ''}`}>
+                {/* Riga meta compatta: avatar + autore + data */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="force-dark w-7 h-7 rounded-full bg-zinc-950 border border-amber-400/60 flex items-center justify-center text-[10px] font-black text-amber-400 shrink-0">
+                      AC
+                    </div>
+                    <span className="text-xs font-bold text-[var(--color-text)] truncate">
+                      {getCleanAuthorName(b.author)}
+                    </span>
+                    {isUnread && (
+                      <span className="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.85)] shrink-0" title="Non letto" />
+                    )}
                   </div>
-                  <span className="text-xs font-bold text-[var(--color-text)] truncate">
-                    {getCleanAuthorName(b.author)}
+
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[var(--color-text-muted)] font-medium shrink-0 font-mono">
+                    <Clock className="w-3 h-3 opacity-70" />
+                    {new Date(b.sentAt || b.createdAt).toLocaleDateString('it-IT', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                    })}
                   </span>
                 </div>
 
-                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--color-text-muted)] font-medium shrink-0">
-                  <Clock className="w-3 h-3" />
-                  {new Date(b.sentAt || b.createdAt).toLocaleDateString('it-IT')}
-                </span>
-              </div>
+                {/* Titolo e Anteprima ariosi (senza righe interne) */}
+                <div className="space-y-1.5">
+                  <h4 className="text-base sm:text-lg font-black text-[var(--color-text)] group-hover:text-cyan-600 dark:group-hover:text-cyan-300 transition-colors tracking-tight leading-snug line-clamp-2">
+                    {b.title}
+                  </h4>
+                  {cleanSnippet && (
+                    <p className="text-xs sm:text-[13px] text-[var(--color-text-muted)] line-clamp-2 leading-relaxed">
+                      {cleanSnippet}
+                    </p>
+                  )}
+                </div>
 
-              {/* Titolo e Anteprima Testo */}
-              <div className="space-y-1.5">
-                <h4 className="text-sm sm:text-base font-black text-[var(--color-text)] group-hover:text-cyan-500 dark:group-hover:text-cyan-400 transition-colors tracking-tight line-clamp-2">
-                  {b.title}
-                </h4>
-                {cleanSnippet && (
-                  <p className="text-xs text-[var(--color-text-muted)] line-clamp-2 leading-relaxed">
-                    {cleanSnippet}...
-                  </p>
-                )}
-              </div>
+                {/* Footer elegante con pill CTA */}
+                <div className="pt-1 flex items-center justify-between gap-2">
+                  <div>
+                    {isConfirmed ? (
+                      <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/25">
+                        <CheckCircle2 className="w-3 h-3" /> Visionato
+                      </span>
+                    ) : isUnread ? (
+                      <span className="text-[10px] font-black uppercase tracking-wider text-cyan-600 dark:text-cyan-300 inline-flex items-center gap-1 bg-cyan-400/10 px-2.5 py-1 rounded-full border border-cyan-400/30">
+                        Nuovo
+                      </span>
+                    ) : null}
+                  </div>
 
-              {/* Footer card */}
-              <div className="pt-2.5 flex items-center justify-between gap-2 border-t border-[var(--color-border)]">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-cyan-600 dark:text-cyan-400 group-hover:translate-x-0.5 transition-transform">
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>Leggi annuncio</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </span>
-
-                {isConfirmed && (
-                  <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/25">
-                    <CheckCircle2 className="w-3 h-3" /> Visionato
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--color-surface-strong)] group-hover:bg-cyan-400/15 border border-[var(--color-border)] group-hover:border-cyan-400/40 text-xs font-bold text-[var(--color-text)] group-hover:text-cyan-600 dark:group-hover:text-cyan-300 transition-all shrink-0">
+                    <BookOpen className="w-3.5 h-3.5" />
+                    <span>Leggi</span>
+                    <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
                   </span>
-                )}
+                </div>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>

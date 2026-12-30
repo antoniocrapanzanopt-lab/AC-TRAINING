@@ -11,8 +11,6 @@ import { useAuth } from '../../context/AuthContext';
 import { useAthletes } from '../../context/AthletesContext';
 import { useToast } from '../../context/ToastContext';
 import { getDaysRemaining } from '../../lib/statusEngine';
-import { ChangeLogTab } from '../../components/athletes/ChangeLogTab';
-import { AthleteNextAppointmentCard } from '../../components/athlete/AthleteNextAppointmentCard';
 import { AthleteQuestionnaireWizard } from '../../components/questionnaires/AthleteQuestionnaireWizard';
 import { getAthleteOnboardingResponse } from '../../services/questionnaireService';
 import { AthleteOnboardingRecord } from '../../types/questionnaire';
@@ -340,16 +338,6 @@ export const AthleteProfileView: React.FC<AthleteProfileViewProps> = ({
             setNeedsContractSignature(false);
           }}
         />
-      )}
-
-      {/* 3. Prossimo Appuntamento & Calendario */}
-      <AthleteNextAppointmentCard targetAthleteId={athleteId} />
-
-      {/* 4. Change Log / Storico Variazioni Programma */}
-      {athleteId && (
-        <div className="pt-2">
-          <ChangeLogTab athleteId={athleteId} />
-        </div>
       )}
     </div>
   );

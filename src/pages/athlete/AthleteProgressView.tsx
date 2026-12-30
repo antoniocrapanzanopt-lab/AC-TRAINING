@@ -7,8 +7,6 @@ import {
   Camera,
   Plus,
   Ruler,
-  TrendingUp,
-  TrendingDown,
   Flame,
   Trash2,
   X,
@@ -26,8 +24,6 @@ import { AthleteNutritionDashboard } from '../../components/athlete/AthleteNutri
 import { AthleteNutritionEstimator } from '../../components/athlete/AthleteNutritionEstimator';
 import { BeforeAfterSection } from '../../components/metrics/BeforeAfterSection';
 import { AthleteWorkoutHistory } from '../../components/athlete/AthleteWorkoutHistory';
-import { AthleteAdherenceCard } from '../../components/athlete/AthleteAdherenceCard';
-import { fetchAthleteAdherenceData, AdherenceScoreResult } from '../../services/adherenceService';
 
 interface AthleteProgressViewProps {
   targetAthleteId?: string;
@@ -85,63 +81,6 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({
     return athletes.find(a => a.id === athleteId);
   }, [athletes, athleteId]);
 
-  const [adherenceData, setAdherenceData] = useState<AdherenceScoreResult | null>(null);
-  const [isLoadingAdherence, setIsLoadingAdherence] = useState<boolean>(false);
-  const [isUpdatingAdherence, setIsUpdatingAdherence] = useState<boolean>(false);
-
-  useEffect(() => {
-    if (!athleteId) return;
-    let isMounted = true;
-
-    let cached: AdherenceScoreResult | null = null;
-    try {
-      const saved = localStorage.getItem(`ac_cached_adherence_${athleteId}`);
-      if (saved) cached = JSON.parse(saved);
-    } catch {}
-    setAdherenceData(cached);
-
-    const loadAdherence = (isBackground: boolean, force = false) => {
-      if (isBackground) {
-        setIsUpdatingAdherence(true);
-      } else {
-        setIsLoadingAdherence(true);
-      }
-
-      fetchAthleteAdherenceData(athleteId, force)
-        .then((data) => {
-          if (isMounted) {
-            setAdherenceData(data);
-            try {
-              localStorage.setItem(`ac_cached_adherence_${athleteId}`, JSON.stringify(data));
-            } catch {}
-          }
-        })
-        .catch((e) => console.warn('[AthleteProgressView] Errore aderenza background:', e))
-        .finally(() => {
-          if (isMounted) {
-            setIsLoadingAdherence(false);
-            setIsUpdatingAdherence(false);
-          }
-        });
-    };
-
-    loadAdherence(Boolean(cached), false);
-
-    const handleAdherenceRefresh = () => loadAdherence(true, true);
-    window.addEventListener('athlete_draft_updated', handleAdherenceRefresh);
-    window.addEventListener('pending_sync_queue_updated', handleAdherenceRefresh);
-    window.addEventListener('athlete_workout_completed', handleAdherenceRefresh);
-    window.addEventListener('athlete_workout_skipped', handleAdherenceRefresh);
-
-    return () => {
-      isMounted = false;
-      window.removeEventListener('athlete_draft_updated', handleAdherenceRefresh);
-      window.removeEventListener('pending_sync_queue_updated', handleAdherenceRefresh);
-      window.removeEventListener('athlete_workout_completed', handleAdherenceRefresh);
-      window.removeEventListener('athlete_workout_skipped', handleAdherenceRefresh);
-    };
-  }, [athleteId]);
-
   useEffect(() => {
     if (athleteId) {
       fetchMetricsForAthlete(athleteId);
@@ -158,12 +97,6 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({
   }, [metrics, athleteId]);
 
   const latestMetric = sortedMetrics[0];
-  const previousMetric = sortedMetrics[1];
-
-  const weightDelta = useMemo(() => {
-    if (!latestMetric?.weight_kg || !previousMetric?.weight_kg) return null;
-    return Math.round((latestMetric.weight_kg - previousMetric.weight_kg) * 10) / 10;
-  }, [latestMetric, previousMetric]);
 
   // Configurazione e Stato Rituale Check Misure
   const scheduleConfig = useMemo(() => {
@@ -229,14 +162,6 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({
 
   return (
     <div className="space-y-4 sm:space-y-5 pb-4 font-sans">
-      {/* Intestazione Pagina */}
-      <div className="space-y-0.5">
-        <h2 className="text-xl sm:text-2xl font-black text-[var(--color-text)] tracking-tight">Progressi & Record</h2>
-        <p className="text-xs sm:text-sm text-[var(--color-text-muted)]">
-          Evoluzione fisica, check periodici, piano nutrizionale e record di forza.
-        </p>
-      </div>
-
       {/* SELETTORE ATLETA PER MODALITÀ COACH O ANTEPRIMA */}
       {(!user?.athleteId || user?.role === 'owner' || user?.role === 'coach') && athletes.length > 0 && !targetAthleteId && (
         <div className="bg-[var(--color-panel)] border border-[var(--color-primary)]/40 p-3 sm:p-3.5 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 shadow-sm">
@@ -256,86 +181,6 @@ export const AthleteProgressView: React.FC<AthleteProgressViewProps> = ({
             ))}
           </select>
         </div>
-      )}
-
-      {/* RIEPILOGO RAPIDO CARD (KPI) PER SMARTPHONE */}
-      <div className="grid grid-cols-2 gap-3">
-        {/* Peso Attuale */}
-        <div className="bg-[var(--color-panel)] border border-[var(--color-panel-border)] p-4 rounded-2xl shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="flex justify-between items-center text-[var(--color-text-muted)] text-[11px] font-bold mb-1.5">
-              <span>Peso attuale</span>
-              <Scale className="w-3.5 h-3.5 text-[var(--color-primary)]" />
-            </div>
-            <div className="flex items-baseline gap-1.5 sm:gap-2">
-              <span className="text-xl sm:text-2xl font-black text-[var(--color-text)] font-mono">
-                {latestMetric?.weight_kg ? `${latestMetric.weight_kg} kg` : '—'}
-              </span>
-              {weightDelta !== null && (
-                <span
-                  className={`text-[10px] sm:text-[11px] font-bold flex items-center ${
-                    weightDelta <= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'
-                  }`}
-                >
-                  {weightDelta <= 0 ? <TrendingDown className="w-3 h-3 mr-0.5 inline" /> : <TrendingUp className="w-3 h-3 mr-0.5 inline" />}
-                  {weightDelta > 0 ? `+${weightDelta}` : weightDelta} kg
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-2.5 pt-2 border-t border-[var(--color-border)] flex items-center justify-between">
-            <span className="text-[11px] font-medium text-[var(--color-text-muted)] truncate">
-              {latestMetric ? formatFriendlyDate(latestMetric.date) : 'Nessuna pesata'}
-            </span>
-            {!latestMetric && (
-              <button
-                type="button"
-                onClick={openGuidedCheckIn}
-                className="text-[11px] font-bold text-amber-700 dark:text-[var(--color-primary)] hover:underline cursor-pointer"
-              >
-                + Registra
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Miglior PR */}
-        <div className="bg-[var(--color-panel)] border border-[var(--color-panel-border)] p-4 rounded-2xl shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="flex justify-between items-center text-[var(--color-text-muted)] text-[11px] font-bold mb-1.5">
-              <span>Miglior 1RM</span>
-              <Award className="w-3.5 h-3.5 text-[var(--color-primary)]" />
-            </div>
-            <span className="text-xl sm:text-2xl font-black text-amber-700 dark:text-[var(--color-primary)] font-mono truncate block">
-              {topPRs.length > 0 ? `${topPRs[0].calculated_1rm} kg` : '—'}
-            </span>
-          </div>
-
-          <div className="mt-2.5 pt-2 border-t border-[var(--color-border)] flex items-center justify-between">
-            <span className="text-[11px] font-medium text-[var(--color-text-muted)] truncate max-w-[110px] sm:max-w-[140px]">
-              {topPRs.length > 0 ? topPRs[0].exercise_name : 'Nessun record'}
-            </span>
-            {topPRs.length === 0 && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('records')}
-                className="text-[11px] font-black text-amber-600 dark:text-[var(--color-primary)] hover:underline cursor-pointer"
-              >
-                + Aggiungi
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* INDICE ADERENZA AL PERCORSO */}
-      {adherenceData && (
-        <AthleteAdherenceCard
-          adherence={adherenceData}
-          loading={isLoadingAdherence}
-          isUpdating={isUpdatingAdherence}
-        />
       )}
 
       {/* SOTTO-NAVIGAZIONE TAB SIMMETRICA & ERGONOMICA A 4 TAB */}
