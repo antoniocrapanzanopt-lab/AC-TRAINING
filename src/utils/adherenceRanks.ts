@@ -1,6 +1,7 @@
 /**
- * Sistema di classificazione dell'aderenza basato sui Gradi Cavallereschi.
- * Design premium, sobrio, dark/tech per il portale atleti e coach.
+ * Sistema di classificazione basato sui Gradi Cavallereschi (0–100) + Gradi Prestige (101–150).
+ * I punti da 0 a 100 arrivano dall'Indice di Aderenza (ultimi 28 gg).
+ * I punti da 101 a 150 arrivano dal Bonus Trofei (Badge di Sblocco permanenti, fino a +50 pt).
  */
 
 export interface AdherenceRankConfig {
@@ -10,7 +11,10 @@ export interface AdherenceRankConfig {
   maxScore: number;
   color: string;
   colorName: string;
+  isPrestige?: boolean;
 }
+
+export const MAX_TOTAL_RANK_SCORE = 150;
 
 export const ADHERENCE_RANKS: readonly AdherenceRankConfig[] = [
   { id: 'senza_stendardo', name: 'Senza Stendardo', minScore: 0, maxScore: 9, color: '#64748B', colorName: 'grafite' },
@@ -24,6 +28,11 @@ export const ADHERENCE_RANKS: readonly AdherenceRankConfig[] = [
   { id: 'cavaliere_elite', name: "Cavaliere d'Élite", minScore: 80, maxScore: 89, color: '#F59E0B', colorName: 'ambra' },
   { id: 'maestro_armi', name: "Maestro d'Armi", minScore: 90, maxScore: 99, color: '#FACC15', colorName: 'oro' },
   { id: 'gran_maestro', name: 'Gran Maestro', minScore: 100, maxScore: 100, color: '#FDE047', colorName: 'oro brillante' },
+  // ─── Fascia Prestige (101–150, sbloccabile con i Bonus Trofei) ───
+  { id: 'leggenda', name: 'Leggenda', minScore: 101, maxScore: 114, color: '#67E8F9', colorName: 'platino glaciale', isPrestige: true },
+  { id: 'campione_eterno', name: 'Campione Eterno', minScore: 115, maxScore: 129, color: '#FB923C', colorName: 'oro solare', isPrestige: true },
+  { id: 'titano', name: 'Titano', minScore: 130, maxScore: 144, color: '#F43F5E', colorName: 'rubino imperiale', isPrestige: true },
+  { id: 'immortale', name: 'Immortale', minScore: 145, maxScore: 150, color: '#E879F9', colorName: 'diamante prismatico', isPrestige: true },
 ] as const;
 
 export interface AdherenceRankResult {
@@ -41,8 +50,8 @@ export interface AdherenceRankResult {
 }
 
 /**
- * Calcola il grado cavalleresco associato a una percentuale di aderenza.
- * Normalizza il valore tra 0 e 100. Restituisce uno stato neutro se il valore è non valido.
+ * Calcola il grado cavalleresco / prestige associato a un punteggio (0–150).
+ * Compatibile al 100% anche con punteggi puri 0–100.
  */
 export function getAdherenceRank(adherence: number | null | undefined): AdherenceRankResult {
   if (adherence === null || adherence === undefined || isNaN(adherence)) {
@@ -55,21 +64,20 @@ export function getAdherenceRank(adherence: number | null | undefined): Adherenc
       nextThreshold: null,
       nextRankMessage: '',
       pointsRemainingMessage: '',
-      tooltipText: 'Dati insufficienti per calcolare il grado di aderenza',
-      ariaLabel: 'Dati di aderenza insufficienti',
+      tooltipText: 'Dati insufficienti per calcolare il grado',
+      ariaLabel: 'Dati insufficienti',
       isMaxRank: false,
     };
   }
 
-  // Normalizza punteggio tra 0 e 100 con arrotondamento matematico
-  const score = Math.min(100, Math.max(0, Math.round(adherence)));
+  const score = Math.min(MAX_TOTAL_RANK_SCORE, Math.max(0, Math.round(adherence)));
 
   const rankIndex = ADHERENCE_RANKS.findIndex(
     (r) => score >= r.minScore && score <= r.maxScore
   );
 
   const rank = rankIndex !== -1 ? ADHERENCE_RANKS[rankIndex] : ADHERENCE_RANKS[0];
-  const isMaxRank = rank.id === 'gran_maestro' || score >= 100;
+  const isMaxRank = rank.id === 'immortale' || score >= 145;
   const nextRank = !isMaxRank && rankIndex < ADHERENCE_RANKS.length - 1 ? ADHERENCE_RANKS[rankIndex + 1] : null;
 
   const nextThreshold = nextRank ? nextRank.minScore : null;
@@ -79,22 +87,25 @@ export function getAdherenceRank(adherence: number | null | undefined): Adherenc
   let pointsRemainingMessage = '';
 
   if (nextRank && nextThreshold !== null && pointsToNextRank !== null) {
-    nextRankMessage = `Prossimo grado: ${nextRank.name} al ${nextThreshold}%`;
-    pointsRemainingMessage = pointsToNextRank === 1
-      ? `Manca 1 punto al grado ${nextRank.name}`
-      : `Mancano ${pointsToNextRank} punti al grado ${nextRank.name}`;
+    nextRankMessage = `Prossimo rango: ${nextRank.name} a ${nextThreshold}`;
+    pointsRemainingMessage =
+      pointsToNextRank === 1
+        ? `Manca 1 punto al rango ${nextRank.name}`
+        : `Mancano ${pointsToNextRank} punti al rango ${nextRank.name}`;
   } else {
-    nextRankMessage = 'Grado massimo raggiunto: Gran Maestro';
-    pointsRemainingMessage = 'Massimo grado d’onore raggiunto';
+    nextRankMessage = 'Rango massimo raggiunto: Immortale';
+    pointsRemainingMessage = 'Hai raggiunto la vetta assoluta!';
   }
 
-  const tooltipText = nextRank && nextThreshold !== null && pointsToNextRank !== null
-    ? `Grado: ${rank.name} (${score}%) · ${pointsRemainingMessage} (Soglia: ${nextThreshold}%)`
-    : `Grado: ${rank.name} (${score}%) · Massimo grado raggiunto`;
+  const tooltipText =
+    nextRank && nextThreshold !== null && pointsToNextRank !== null
+      ? `Rango: ${rank.name} (${score} pt) · ${pointsRemainingMessage} (Soglia: ${nextThreshold})`
+      : `Rango: ${rank.name} (${score} pt) · Massimo rango raggiunto`;
 
-  const ariaLabel = nextRank && nextThreshold !== null
-    ? `Grado ${rank.name}, aderenza ${score} percento. Prossimo grado ${nextRank.name} al ${nextThreshold} percento.`
-    : `Grado ${rank.name}, aderenza ${score} percento. Massimo grado raggiunto.`;
+  const ariaLabel =
+    nextRank && nextThreshold !== null
+      ? `Rango ${rank.name}, punteggio ${score}. Prossimo rango ${nextRank.name} a ${nextThreshold}.`
+      : `Rango ${rank.name}, punteggio ${score}. Massimo rango raggiunto.`;
 
   return {
     isValid: true,

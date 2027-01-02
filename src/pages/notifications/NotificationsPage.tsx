@@ -25,6 +25,7 @@ import {
 } from '../../types/notification';
 import { NavigationTab } from '../../types';
 import { resolveNotificationNavigation } from '../../utils/notificationNavigator';
+import { isUrgentNotification } from '../../utils/painAnalysis';
 
 interface NotificationsPageProps {
   onNavigateToTab?: (tab: NavigationTab) => void;
@@ -80,7 +81,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
     const todayStr = new Date().toISOString().slice(0, 10);
     const todayCount = notifications.filter((n) => n.created_at.startsWith(todayStr)).length;
     const urgentCount = notifications.filter(
-      (n) => !n.read_at && (n.priority === 'high' || n.priority === 'critical')
+      (n) => !n.read_at && isUrgentNotification(n)
     ).length;
 
     return {

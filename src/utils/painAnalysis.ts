@@ -78,3 +78,31 @@ export function isPainResolved(text?: string | null): boolean {
   if (!text) return false;
   return text.toLowerCase().includes('[risolto');
 }
+
+/**
+ * Determina se una notifica va mostrata come "Urgente" nel Centro Notifiche / campanella.
+ * Regola esplicita per i questionari post-workout:
+ *   Urgente SOLO se Fatica > 3/5 oppure Dolore Articolare > 1/5.
+ *   (Es. Fatica 3/5 e Dolore Articolare 1/5 NON sono urgenti.)
+ */
+export function isUrgentNotification(item: {
+  priority?: string | null;
+  type?: string | null;
+  title?: string | null;
+  body?: string | null;
+}): boolean {
+  if (item.type === 'new_pr') return false;
+  if (item.priority !== 'high' && item.priority !== 'critical') return false;
+
+  const text = `${item.title || ''} ${item.body || ''}`;
+  const fatigueMatch = text.match(/fatica\s*:?\s*([0-9]+)\s*\/\s*5/i);
+  const painMatch = text.match(/dolore articolare\s*:?\s*([0-9]+)\s*\/\s*5/i);
+
+  if (fatigueMatch || painMatch) {
+    const fatigue = fatigueMatch ? parseInt(fatigueMatch[1], 10) : 0;
+    const pain = painMatch ? parseInt(painMatch[1], 10) : 0;
+    return fatigue > 3 || pain > 1;
+  }
+
+  return true;
+}

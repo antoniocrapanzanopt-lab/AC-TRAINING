@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Menu, X, User, ChevronDown, LogOut, Settings as SettingsIcon, Camera, Eye } from 'lucide-react';
+import { Menu, X, ChevronDown, LogOut, Settings as SettingsIcon, Camera, Eye } from 'lucide-react';
 import { NavigationTab } from '../../types';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
@@ -59,55 +59,62 @@ export const Header: React.FC<HeaderProps> = ({
     showInfo('Disconnessione effettuata', 'Tornato alla pagina di accesso demo.');
   };
 
+  const displayName = ownerProfile?.fullName || user?.name || 'Coach';
+  const displayInitials = displayName
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join('') || 'AC';
+
   return (
     <>
-      <header className="bg-[var(--color-panel)]/80 backdrop-blur-xl border-b border-[var(--color-panel-border)]/50 px-4 sm:px-6 pt-[calc(0.875rem+env(safe-area-inset-top,0px))] pb-3.5 flex items-center justify-between sticky top-0 z-30 shadow-sm">
-        {/* Sinistra: Menu Mobile Toggle + Logo + Organizzazione */}
-        <div className="flex items-center gap-3">
+      <header className="bg-[var(--color-surface)]/90 backdrop-blur-xl border-b border-slate-800/40 px-4 sm:px-6 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between sticky top-0 z-30">
+        {/* Sinistra: Menu Mobile Toggle + Logo + Brand */}
+        <div className="flex items-center gap-3 min-w-0">
           <button
             onClick={onMobileMenuToggle}
-            className="lg:hidden p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+            className="lg:hidden p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800/70 transition-colors cursor-pointer"
             aria-label="Apri menu principale"
           >
-            {isMobileMenuOpen ? <X className="w-6 h-6 text-[var(--color-primary)]" /> : <Menu className="w-6 h-6" />}
+            {isMobileMenuOpen ? <X className="w-5 h-5 text-[var(--color-primary)]" /> : <Menu className="w-5 h-5" />}
           </button>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setIsLogoModalOpen(true)}
-              className="relative group w-10 h-10 rounded-xl bg-slate-950 border border-slate-800 hover:border-[var(--color-primary)] flex items-center justify-center shrink-0 overflow-hidden transition-all shadow-md cursor-pointer"
+              className="relative group w-10 h-10 rounded-full bg-zinc-950 border-2 border-amber-400/70 hover:border-amber-400 flex items-center justify-center shrink-0 overflow-hidden transition-all shadow-md shadow-amber-500/10 cursor-pointer"
               title="Clicca per personalizzare il Logo"
             >
               <img 
                 src={customLogo || '/ac-logo-transparent.png'} 
                 alt="Logo AC COACHING" 
-                className="w-full h-full object-contain p-1 drop-shadow-[0_0_6px_rgba(255,255,255,0.3)]" 
+                className="w-full h-full object-contain scale-105" 
                 onError={(e) => {
                   (e.target as HTMLElement).style.display = 'none';
                 }}
               />
-              <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-[9px] font-bold text-white text-center p-0.5">
-                <Camera className="w-4 h-4 text-[var(--color-primary)] animate-pulse" />
+              <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                <Camera className="w-4 h-4 text-amber-400" />
               </div>
             </button>
 
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xl font-black tracking-tight text-white uppercase">
-                  <span className="text-[var(--color-primary)]">AC</span> COACHING
+            <div className="min-w-0">
+              <div className="flex items-center">
+                <span className="text-base sm:text-lg font-black tracking-tight text-white uppercase leading-none">
+                  <span className="text-[var(--color-primary)]">AC</span> Coaching
                 </span>
               </div>
-              <p className="text-xs text-slate-400 font-bold tracking-wide flex items-center gap-1.5 mt-0.5">
-                <span className="w-2 h-2 rounded-full bg-[var(--color-primary)] inline-block shadow-[0_0_8px_var(--color-primary)]"></span>
-                High performance
+              <p className="text-[10px] text-slate-400 font-semibold uppercase tracking-[0.16em] mt-1 leading-none">
+                High Performance
               </p>
             </div>
           </div>
         </div>
 
       {/* Destra: Campanella Notifiche + Menu Utente */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2.5 shrink-0">
 
         {/* Campanella Notifiche */}
         {(user?.role === 'owner' || user?.role === 'coach') && (
@@ -131,18 +138,18 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="relative" ref={userMenuRef}>
         <button
           onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-          className="flex items-center gap-2.5 p-1.5 sm:px-3 sm:py-2 rounded-xl bg-slate-900/60 border border-[var(--color-panel-border)] hover:border-[var(--color-primary)]/40 transition-all text-left"
+          className="flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-full bg-slate-900/70 border border-slate-800 hover:border-slate-700 hover:bg-slate-900 transition-all text-left cursor-pointer shadow-sm"
         >
-          <div className="w-8 h-8 rounded-lg bg-[var(--color-primary)]/20 border border-[var(--color-primary)]/40 flex items-center justify-center shrink-0">
-            <User className="w-4 h-4 text-[var(--color-primary)]" />
+          <div className="w-8 h-8 rounded-full bg-[var(--color-primary)]/15 border border-[var(--color-primary)]/40 flex items-center justify-center shrink-0 text-[11px] font-black text-[var(--color-primary)]">
+            {displayInitials}
           </div>
-          <div className="hidden sm:block text-left">
-            <p className="text-xs font-bold text-white leading-tight">
-              {user?.name || ownerProfile?.fullName || 'Proprietario Demo'}
+          <div className="hidden sm:block text-left pr-0.5">
+            <p className="text-xs font-bold text-white leading-tight truncate max-w-[160px]">
+              {displayName}
             </p>
-            <p className="text-[10px] text-slate-400 capitalize">{user?.role || 'owner'}</p>
+            <p className="text-[10px] text-slate-400 capitalize leading-tight">{user?.role || 'owner'}</p>
           </div>
-          <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${isUserMenuOpen ? 'rotate-180' : ''}`} />
+          <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform duration-200 shrink-0 ${isUserMenuOpen ? 'rotate-180' : ''}`} />
         </button>
 
         {/* Dropdown Menu Utente */}

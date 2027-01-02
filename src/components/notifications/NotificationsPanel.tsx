@@ -18,6 +18,7 @@ import { useCommunications } from '../../context/CommunicationsContext';
 import { NavigationTab } from '../../types';
 import { AppNotification } from '../../types/notification';
 import { resolveNotificationNavigation } from '../../utils/notificationNavigator';
+import { isUrgentNotification } from '../../utils/painAnalysis';
 
 interface NotificationsPanelProps {
   isOpen: boolean;
@@ -43,8 +44,7 @@ export const NotificationsPanel: React.FC<NotificationsPanelProps> = ({
   // Filtra notifiche in base alla tab attiva nel popover
   const filteredNotifications = notifications.filter((n) => {
     if (activeSubTab === 'trophies') return n.type === 'new_pr';
-    if (activeSubTab === 'urgent')
-      return (n.priority === 'high' || n.priority === 'critical') && n.type !== 'new_pr';
+    if (activeSubTab === 'urgent') return isUrgentNotification(n);
     return n.type !== 'new_pr';
   });
 

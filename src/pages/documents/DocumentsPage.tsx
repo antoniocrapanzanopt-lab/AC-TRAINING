@@ -29,6 +29,7 @@ import { useToast } from '../../context/ToastContext';
 import { DocumentModal } from '../../components/documents/DocumentModal';
 import { ConsentModal } from '../../components/documents/ConsentModal';
 import { ContractTemplatesEditor } from '../../components/contract/ContractTemplatesEditor';
+import { ContractSignaturesOverviewTab } from '../../components/documents/ContractSignaturesOverviewTab';
 import { getDaysRemaining } from '../../lib/statusEngine';
 
 const categoryLabels: Record<DocumentCategory, string> = {
@@ -69,7 +70,8 @@ export const DocumentsPage: React.FC = () => {
   } = useDocuments();
   const { showSuccess, showError, showInfo } = useToast();
 
-  const [activeTab, setActiveTab] = useState<'documents' | 'consents' | 'contract_templates'>('documents');
+  const [activeTab, setActiveTab] = useState<'signatures' | 'documents' | 'consents' | 'contract_templates'>('signatures');
+  const [signatureCounts, setSignatureCounts] = useState<{ active: number; signed: number; unsigned: number } | null>(null);
 
   // Filtri Documenti
   const [query, setQuery] = useState('');
@@ -207,10 +209,21 @@ export const DocumentsPage: React.FC = () => {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 p-1.5 rounded-xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] shadow-xl w-fit">
+      <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] shadow-xl w-fit max-w-full">
+        <button
+          onClick={() => setActiveTab('signatures')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            activeTab === 'signatures'
+              ? 'bg-cyan-400 text-black shadow-md'
+              : 'text-slate-400 hover:text-white hover:bg-slate-800'
+          }`}
+        >
+          <ShieldCheck className="w-4 h-4" /> Liberatorie &amp; Firme{signatureCounts ? ` (${signatureCounts.signed}/${signatureCounts.active})` : ''}
+        </button>
+
         <button
           onClick={() => setActiveTab('documents')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
             activeTab === 'documents'
               ? 'bg-[var(--color-primary)] text-black shadow-md'
               : 'text-slate-400 hover:text-white hover:bg-slate-800'
@@ -221,7 +234,7 @@ export const DocumentsPage: React.FC = () => {
 
         <button
           onClick={() => setActiveTab('consents')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
             activeTab === 'consents'
               ? 'bg-emerald-500 text-black shadow-md'
               : 'text-slate-400 hover:text-white hover:bg-slate-800'
@@ -232,7 +245,7 @@ export const DocumentsPage: React.FC = () => {
 
         <button
           onClick={() => setActiveTab('contract_templates')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
             activeTab === 'contract_templates'
               ? 'bg-amber-400 text-black shadow-md'
               : 'text-slate-400 hover:text-white hover:bg-slate-800'
@@ -241,6 +254,11 @@ export const DocumentsPage: React.FC = () => {
           <FileText className="w-4 h-4" /> Modelli Contrattuali &amp; Accordi
         </button>
       </div>
+
+      {/* TAB 0: STATO FIRME LIBERATORIE UTENZA ATTIVA */}
+      {activeTab === 'signatures' && (
+        <ContractSignaturesOverviewTab onCountsChange={setSignatureCounts} />
+      )}
 
       {/* TAB 1: DOCUMENTI ALLEGATI */}
       {activeTab === 'documents' && (

@@ -362,6 +362,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = async () => {
     try {
       localStorage.removeItem(AUTH_USER_CACHE_KEY);
+      // Pulisce eventuali cache di dati atleta/sessione lasciando intatte le preferenze visive (tema)
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        if (key.startsWith('ac_cached_') || key.startsWith('builder_athlete_disclaimer_seen_')) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
     } catch (_) {}
     setIsPasswordRecovery(false);
     setUser(null);

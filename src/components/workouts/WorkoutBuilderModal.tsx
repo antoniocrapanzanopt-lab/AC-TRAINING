@@ -1622,6 +1622,24 @@ ${result.regole_adattamento || '-'}
     setActiveWeek(newWeekNum);
   };
 
+  const duplicateWeek = (sourceWeek: number) => {
+    const newWeekNum = totalWeeks + 1;
+    const sourceExercises = exercises.filter((ex) => (ex.week_number || 1) === sourceWeek);
+    const clonedExercises = sourceExercises.map((ex, idx) => ({
+      ...ex,
+      id: `ex-temp-${Date.now()}-${Math.random().toString(36).slice(2, 9)}-${idx}`,
+      week_number: newWeekNum,
+    }));
+
+    setExercises((prev) => [...prev, ...clonedExercises]);
+    setTotalWeeks(newWeekNum);
+    setActiveWeek(newWeekNum);
+    showSuccess(
+      'Settimana duplicata',
+      `Creata Sett. ${newWeekNum} come copia di Sett. ${sourceWeek} (${clonedExercises.length} esercizi).`
+    );
+  };
+
   const swapWeeks = (weekA: number, weekB: number) => {
     if (weekA === weekB || weekA < 1 || weekB < 1 || weekA > totalWeeks || weekB > totalWeeks) return;
     setExercises((prev) =>
@@ -2773,6 +2791,31 @@ ${result.regole_adattamento || '-'}
                   <Plus className="w-3.5 h-3.5" />
                   <span>+ Sett.</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => duplicateWeek(activeWeek)}
+                  className="px-2.5 py-1.5 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 rounded-xl text-xs font-bold flex items-center gap-1 transition-colors border border-dashed border-cyan-500/35 shrink-0 cursor-pointer"
+                  title={`Duplica Settimana ${activeWeek} in una nuova settimana`}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Duplica Sett.</span>
+                </button>
+
+                {totalWeeks > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedWeeksToDelete([activeWeek]);
+                      setIsBulkDeleteWeeksModalOpen(true);
+                    }}
+                    className="px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 rounded-xl text-xs font-bold flex items-center gap-1 transition-colors border border-dashed border-rose-500/35 shrink-0 cursor-pointer"
+                    title="Rimuovi una o più settimane"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Rimuovi Sett.</span>
+                  </button>
+                )}
               </div>
             </div>
 

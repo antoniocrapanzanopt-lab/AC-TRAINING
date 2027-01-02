@@ -7,10 +7,6 @@ import {
   Target,
   Calendar,
   StickyNote,
-  Clock,
-  Shield,
-  ChevronDown,
-  ChevronUp,
   Pin,
   PinOff,
   Trash2,
@@ -19,14 +15,10 @@ import {
   CreditCard,
   FileText,
   Activity,
-  MessageSquare,
   Pencil,
   Eye,
   MessageCircle,
-  CheckCircle2,
   Link as LinkIcon,
-  Dumbbell,
-  Sparkles,
   MoreVertical,
   Flame,
 } from 'lucide-react';
@@ -39,14 +31,12 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useSubscriptions } from '../../context/SubscriptionsContext';
 import { useDocuments } from '../../context/DocumentsContext';
-import { useCommunications } from '../../context/CommunicationsContext';
 import { useMetrics } from '../../context/MetricsContext';
 import { useWorkouts } from '../../context/WorkoutsContext';
 import { useApp } from '../../context/AppContext';
 import { useNutrition } from '../../context/NutritionContext';
 import { useCoachPreview } from '../../context/CoachPreviewContext';
-import { getSignedMedicalCertificateUrl } from '../../lib/storage';
-import { AthleteStatusBadge, PaymentStatusBadge, contactChannelLabel, acquisitionSourceLabel } from '../../components/athletes/AthleteBadges';
+import { AthleteStatusBadge, PaymentStatusBadge } from '../../components/athletes/AthleteBadges';
 import { SubscriptionsTab } from '../../components/athletes/SubscriptionsTab';
 import { PaymentsTab } from '../../components/athletes/PaymentsTab';
 import { DocumentsTab } from '../../components/athletes/DocumentsTab';
@@ -57,10 +47,13 @@ import { MetricsTab } from '../../components/athletes/MetricsTab';
 import { NutritionMonitoringView } from '../../components/nutrition/NutritionMonitoringView';
 import { NutritionRevisionsView } from '../../components/nutrition/NutritionRevisionsView';
 import { CoachAnamnesisDossier } from '../../components/questionnaires/CoachAnamnesisDossier';
-import { AthleteAdherenceBadge } from '../../components/coach/AthleteAdherenceBadge';
 import { AdherenceRankBadge } from '../../components/common/AdherenceRankBadge';
-import { fetchAthleteAdherenceData, AdherenceScoreResult } from '../../services/adherenceService';
-import { Scale, TrendingUp, TrendingDown } from 'lucide-react';
+import {
+  fetchAthleteAdherenceData,
+  updateAssignedWorkoutTargetFrequency,
+  AdherenceScoreResult,
+} from '../../services/adherenceService';
+import { Scale, TrendingUp } from 'lucide-react';
 
 // ─── Tipi Tab ─────────────────────────────────────────────────────────────────
 
@@ -122,53 +115,6 @@ const formatDateTime = (dateStr?: string): string => {
   return d.toLocaleString('it-IT', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
-// ─── Componente Informazione Riga ─────────────────────────────────────────────
-
-const InfoRow: React.FC<{ label: string; value?: string | React.ReactNode; missing?: string }> = ({
-  label, value, missing = '—'
-}) => (
-  <div className="flex flex-col sm:flex-row sm:items-start gap-0.5 sm:gap-3 py-2 border-b border-slate-800/60 last:border-0">
-    <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 sm:w-36 shrink-0">{label}</span>
-    <span className="text-sm text-slate-200">{value ?? <span className="text-slate-600 italic">{missing}</span>}</span>
-  </div>
-);
-
-// ─── Sezione Collassabile ─────────────────────────────────────────────────────
-
-const CollapsibleSection: React.FC<{
-  title: string;
-  icon?: React.ReactNode;
-  children: React.ReactNode;
-  defaultOpen?: boolean;
-  onEdit?: () => void;
-}> = ({ title, icon, children, defaultOpen = true, onEdit }) => {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div className="bg-[var(--color-panel)] border border-[var(--color-panel-border)] rounded-2xl overflow-hidden shadow-xl">
-      <div className="flex items-center justify-between px-4 py-3 bg-slate-900/50 border-b border-slate-800/80">
-        <button onClick={() => setOpen(v => !v)}
-          className="flex items-center gap-2 text-left hover:text-white transition-colors flex-1">
-          {icon && <span className="text-[var(--color-primary)]">{icon}</span>}
-          <span className="text-xs font-black uppercase tracking-wider text-slate-300">{title}</span>
-          {open ? <ChevronUp className="w-4 h-4 text-slate-500 ml-1" /> : <ChevronDown className="w-4 h-4 text-slate-500 ml-1" />}
-        </button>
-
-        {onEdit && (
-          <button
-            onClick={onEdit}
-            className="flex items-center gap-1 text-[11px] font-bold text-slate-400 hover:text-[var(--color-primary)] px-2.5 py-1 rounded-lg hover:bg-slate-800 transition-colors"
-            title="Modifica questa sezione"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-            <span>Modifica</span>
-          </button>
-        )}
-      </div>
-      {open && <div className="px-4 pb-4 pt-3">{children}</div>}
-    </div>
-  );
-};
-
 // ─── Scheda Note ──────────────────────────────────────────────────────────────
 
 const NotesTab: React.FC<{
@@ -183,10 +129,18 @@ const NotesTab: React.FC<{
   const [visibility, setVisibility] = useState<NoteVisibility>('coach');
 
   const sorted = useMemo(() =>
-    [...notes].filter(Boolean).sort((a, b) => {
-      if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-    }),
+    [...notes]
+      .filter((n) => {
+        if (!n) return false;
+        const text = n.content || '';
+        // Nasconde i backup tecnici di sistema (questionario onboarding / contratto firmato)
+        // mantenendoli intatti nel database Supabase per il corretto funzionamento dei moduli.
+        return !text.startsWith('[AC_ONBOARDING_DATA]:') && !text.startsWith('[AC_SIGNED_CONTRACT]:');
+      })
+      .sort((a, b) => {
+        if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }),
     [notes]);
 
   const handleAdd = async () => {
@@ -274,7 +228,7 @@ const NotesTab: React.FC<{
                   </button>
                 </div>
               </div>
-              <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">{note.content}</p>
+              <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap break-words">{note.content}</p>
               <div className="flex items-center gap-2 text-[11px] text-slate-500">
                 <User className="w-3 h-3" />{note.authorName || 'Coach'}
                 <span>·</span>
@@ -299,9 +253,8 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
   const { getAthleteById, updateAthlete, deleteAthlete, notes = {}, timeline = {} } = useAthletes();
   const { subscriptions = [] } = useSubscriptions();
   const { documents = [] } = useDocuments();
-  const { communications = [] } = useCommunications();
   const { metrics = [], fetchMetricsForAthlete } = useMetrics();
-  const { allAssignedWorkouts = [], coachTemplates = [], unassignWorkoutFromAthlete } = useWorkouts();
+  const { allAssignedWorkouts = [], coachTemplates = [] } = useWorkouts();
   const { setActiveTab: setAppActiveTab } = useApp();
   const { showSuccess, showError } = useToast();
   const { canUseCoachPreview, enterPreview } = useCoachPreview();
@@ -329,7 +282,6 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
   const athleteNotes = notes?.[athleteId] ?? [];
   const athleteTimeline = timeline?.[athleteId] ?? [];
   const athleteDocs = documents.filter(d => d.athleteId === athleteId);
-  const athleteComms = communications.filter(c => c.athleteId === athleteId);
   const activeNutritionPlan = getAthleteActivePlan(athleteId);
 
   const athleteAssignedWorkouts = useMemo(() => {
@@ -341,6 +293,31 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
   }, [allAssignedWorkouts, athleteId, coachTemplates]);
 
   const [adherenceData, setAdherenceData] = useState<AdherenceScoreResult | null>(null);
+  const [savingTargetFreq, setSavingTargetFreq] = useState(false);
+  const [localTargetOverride, setLocalTargetOverride] = useState<Record<string, number | null>>({});
+
+  const handleUpdateTargetFrequency = async (assignmentId: string, rawVal: string) => {
+    const parsed = rawVal === 'auto' ? null : Number(rawVal);
+    setSavingTargetFreq(true);
+    try {
+      const res = await updateAssignedWorkoutTargetFrequency(assignmentId, parsed, athleteId);
+      if (!res.ok) {
+        showError('Target non salvato', res.error || 'Errore durante l\'aggiornamento.');
+        return;
+      }
+      setLocalTargetOverride((prev) => ({ ...prev, [assignmentId]: parsed }));
+      const updated = await fetchAthleteAdherenceData(athleteId, true);
+      setAdherenceData(updated);
+      showSuccess(
+        'Target aggiornato',
+        parsed
+          ? `Aderenza ricalcolata su ${parsed} sedute/settimana.`
+          : 'Aderenza riportata al calcolo automatico.'
+      );
+    } finally {
+      setSavingTargetFreq(false);
+    }
+  };
 
   // Caricamento Indice Aderenza
   useEffect(() => {
@@ -378,62 +355,12 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
   }, [metrics, athleteId]);
 
   const latestMetric = athleteMetricsList[0];
-  const previousMetric = athleteMetricsList[1];
-
-  const weightDelta = useMemo(() => {
-    if (!latestMetric?.weight_kg || !previousMetric?.weight_kg) return null;
-    const diff = Number(latestMetric.weight_kg) - Number(previousMetric.weight_kg);
-    return Math.round(diff * 10) / 10;
-  }, [latestMetric, previousMetric]);
-
-  const bmi = useMemo(() => {
-    if (!latestMetric?.weight_kg || !latestMetric?.height_cm) return null;
-    const hM = Number(latestMetric.height_cm) / 100;
-    if (hM <= 0) return null;
-    const b = Number(latestMetric.weight_kg) / (hM * hM);
-    return Math.round(b * 10) / 10;
-  }, [latestMetric]);
-
-  const athleteAge = useMemo(() => {
-    if (!athlete?.dateOfBirth) return null;
-    const birthDate = new Date(athlete.dateOfBirth);
-    if (isNaN(birthDate.getTime())) return null;
-    const today = new Date();
-    let age = today.getFullYear() - birthDate.getFullYear();
-    const m = today.getMonth() - birthDate.getMonth();
-    if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
-      age--;
-    }
-    return age >= 0 ? age : null;
-  }, [athlete]);
-
-  const coachingTenure = useMemo(() => {
-    if (!athlete?.createdAt) return '—';
-    const start = new Date(athlete.createdAt);
-    if (isNaN(start.getTime())) return '—';
-    const now = new Date();
-    const diffTime = Math.abs(now.getTime() - start.getTime());
-    const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-    if (diffDays < 30) return `${diffDays} giorn${diffDays === 1 ? 'o' : 'i'}`;
-    const months = Math.floor(diffDays / 30);
-    return `${months} mes${months === 1 ? 'e' : 'i'} (${diffDays} gg)`;
-  }, [athlete]);
 
   // Abbonamento Attivo dell'atleta
   const activeSub = useMemo(() => {
     const list = subscriptions.filter(s => s.athleteId === athleteId && s.status === 'active');
     return list.length > 0 ? list[0] : null;
   }, [subscriptions, athleteId]);
-
-  const daysToRenewal = useMemo(() => {
-    if (!activeSub?.endDate) return null;
-    const end = new Date(activeSub.endDate);
-    if (isNaN(end.getTime())) return null;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const diffTime = end.getTime() - today.getTime();
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-  }, [activeSub]);
 
   // Certificato Medico Status
   const medicalStatus = useMemo(() => {
@@ -448,37 +375,6 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
     }
     return { status: 'valid', label: 'Certificato Valido', color: 'text-emerald-400' };
   }, [athlete]);
-
-  const handleSendCertReminderWhatsApp = () => {
-    if (!athlete?.phone) {
-      showError('Telefono Mancante', 'Imposta il numero di telefono dell\'atleta per inviare il sollecito.');
-      return;
-    }
-    const certTypeLabel = athlete.medicalCertificateType === 'non_agonistico' ? 'non agonistico' : 'agonistico';
-    const expDateStr = formatDate(athlete.medicalCertificateExpiryDate);
-    const msg = `Ciao ${athlete.firstName || safeFullName}, ti ricordo che il tuo certificato medico ${certTypeLabel} ${athlete.medicalCertificateExpiryDate ? `scade/è scaduto il ${expDateStr}` : 'è da inviare/rinnovare'}. Ti chiedo gentilmente di inviarmi la copia aggiornata appena possibile! Grazie.`;
-    const phoneDigits = athlete.phone.replace(/[^0-9]/g, '');
-    window.open(`https://wa.me/${phoneDigits}?text=${encodeURIComponent(msg)}`, '_blank');
-  };
-
-  const handleSendCertReminderTelegram = () => {
-    const tgUser = athlete?.telegramUsername?.trim();
-    const certTypeLabel = athlete?.medicalCertificateType === 'non_agonistico' ? 'non agonistico' : 'agonistico';
-    const expDateStr = formatDate(athlete?.medicalCertificateExpiryDate);
-    const msg = `Ciao ${athlete?.firstName || safeFullName}, ti ricordo che il tuo certificato medico ${certTypeLabel} ${athlete?.medicalCertificateExpiryDate ? `scade/è scaduto il ${expDateStr}` : 'è da inviare/rinnovare'}. Ti chiedo gentilmente di inviarmi la copia aggiornata appena possibile!`;
-
-    navigator.clipboard.writeText(msg);
-    showSuccess('Testo Sollecito Copiato!', 'Il testo del messaggio è stato copiato nella clipboard.');
-
-    if (tgUser) {
-      const cleanUser = tgUser.startsWith('@') ? tgUser.slice(1) : tgUser;
-      window.open(`https://t.me/${cleanUser}`, '_blank');
-    } else if (athlete?.phone) {
-      window.open(`https://t.me/+${athlete.phone.replace(/[^0-9]/g, '')}`, '_blank');
-    } else {
-      showError('Contatto Telegram Mancante', 'Inserisci un username o numero Telegram per l\'atleta.');
-    }
-  };
 
   if (!athlete) {
     return (
@@ -505,7 +401,7 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
   // Badge Conteggio Tabs
   const tabList: { id: DetailTab; label: string; icon: React.ReactNode; count?: number }[] = [
     { id: 'panoramica', label: 'Panoramica', icon: <User className="w-4 h-4" /> },
-    { id: 'anamnesi', label: 'Anamnesi & Dossier', icon: <FileText className="w-4 h-4 text-[var(--color-primary)]" /> },
+    { id: 'anamnesi', label: 'Anamnesi & Obiettivi', icon: <FileText className="w-4 h-4 text-[var(--color-primary)]" /> },
     { id: 'metriche', label: 'Progressi & Fabbisogno', icon: <Scale className="w-4 h-4" /> },
     { id: 'nutrizione', label: 'Nutrizione & Macro', icon: <Flame className="w-4 h-4" /> },
     { id: 'note', label: 'Note', icon: <StickyNote className="w-4 h-4" />, count: athleteNotes.length },
@@ -513,114 +409,29 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
     { id: 'pagamenti', label: 'Pagamenti', icon: <CreditCard className="w-4 h-4" /> },
     { id: 'documenti', label: 'Documenti', icon: <FileText className="w-4 h-4" />, count: athleteDocs.length },
     { id: 'attivita', label: 'Cronologia Allenamenti', icon: <Activity className="w-4 h-4" /> },
-    { id: 'comunicazioni', label: 'Comunicazioni', icon: <MessageSquare className="w-4 h-4" />, count: athleteComms.length },
-    { id: 'timeline', label: 'Timeline', icon: <Clock className="w-4 h-4" />, count: athleteTimeline.length },
   ];
 
   const renderTab = (): React.ReactNode => {
     switch (activeTab) {
       case 'anamnesi':
         return (
-          <CoachAnamnesisDossier
-            athleteId={athlete.id}
-            athleteName={safeFullName}
-            onNavigateToWorkouts={() => setAppActiveTab('schede')}
-            onNavigateToNutrition={() => setAppActiveTab('fabbisogno')}
-          />
-        );
-      case 'metriche':
-        return (
-          <MetricsTab
-            athleteId={athlete.id}
-            athleteName={safeFullName}
-            athleteBirthDate={athlete.dateOfBirth}
-            athleteGender={athlete.gender}
-            athleteHeightCm={latestMetric?.height_cm || undefined}
-            onNavigateToFullNutrition={() => setActiveTab('nutrizione')}
-          />
-        );
-      case 'panoramica':
-        return (
-          <div className="space-y-4">
-            {/* ── 0. INDICE ADERENZA AL PERCORSO ── */}
-            {adherenceData && (
-              <AthleteAdherenceBadge adherence={adherenceData} size="lg" />
-            )}
-
-            {/* ── 1. SCHEDA ALLENAMENTO ATTIVA ── */}
-            <div className="p-5 rounded-2xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] shadow-xl space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-black text-white flex items-center gap-2">
-                  <Dumbbell className="w-4 h-4 text-[var(--color-primary)]" /> Scheda di Allenamento Attiva
-                </h3>
-                <button
-                  onClick={() => setAppActiveTab('schede')}
-                  className="text-xs font-bold text-[var(--color-primary)] hover:underline flex items-center gap-1"
-                >
-                  Vai a Schede →
-                </button>
-              </div>
-
-              {athleteAssignedWorkouts.length > 0 ? (
-                <div className="space-y-2.5">
-                  {athleteAssignedWorkouts.map(assignment => {
-                    const tmpl = assignment.workout || coachTemplates.find(t => t.id === assignment.workout_id);
-                    return (
-                      <div key={assignment.id} className="p-3.5 bg-slate-900 border border-slate-800 rounded-xl flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <div className="p-2 bg-[var(--color-primary)]/10 text-[var(--color-primary)] rounded-lg shrink-0">
-                            <Dumbbell className="w-4 h-4" />
-                          </div>
-                          <div>
-                            <h4 className="text-sm font-bold text-white">{tmpl?.title || 'Scheda di Allenamento'}</h4>
-                            <p className="text-xs text-slate-400">
-                              {tmpl?.description || 'Nessuna descrizione'} • Assegnata il {new Date(assignment.assigned_date).toLocaleDateString('it-IT')}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button onClick={() => setAppActiveTab('schede')} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold rounded-lg border border-slate-700 transition-colors">Vedi</button>
-                          <button onClick={() => setAppActiveTab('progressioni')} className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-[var(--color-primary)] text-xs font-bold rounded-lg border border-[var(--color-primary)]/30 transition-colors flex items-center gap-1"><TrendingUp className="w-3.5 h-3.5" />Progressioni</button>
-                          <button onClick={() => setIsAiProgressionOpen(true)} className="px-3 py-1.5 bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1"><Sparkles className="w-3.5 h-3.5 text-purple-200" />IA</button>
-                          <button onClick={async () => { if (confirm(`Rimuovere "${tmpl?.title || 'Scheda'}" da questo atleta?`)) { const res = await unassignWorkoutFromAthlete(athlete.id, assignment.workout_id); if (res.success) showSuccess('Scheda rimossa', ''); else showError('Errore', res.error || ''); }}} className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-slate-800 rounded-lg transition-colors"><Trash2 className="w-4 h-4" /></button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="p-4 bg-slate-900/40 border border-slate-800/80 rounded-xl text-center space-y-2">
-                  <p className="text-xs text-slate-400">Nessuna scheda attiva.</p>
-                  <button onClick={() => setAppActiveTab('schede')} className="px-3 py-1.5 bg-[var(--color-primary)] text-black font-bold text-xs rounded-xl hover:bg-[var(--color-primary-hover)] transition-colors inline-flex items-center gap-1.5"><Dumbbell className="w-3.5 h-3.5" /> Assegna una Scheda</button>
-                </div>
-              )}
-            </div>
-
-            {/* ── 2. OBIETTIVI ATLETA — sezione hero ── */}
+          <div className="space-y-5">
+            {/* ── OBIETTIVI ATLETA ── */}
             <div className="rounded-2xl border border-[var(--color-primary)]/30 bg-[var(--color-primary)]/5 shadow-[0_0_30px_rgba(234,179,8,0.06)] overflow-hidden">
               <div className="flex items-center justify-between px-5 py-3.5 bg-[var(--color-primary)]/8 border-b border-[var(--color-primary)]/20">
                 <div className="flex items-center gap-2.5">
                   <div className="w-7 h-7 rounded-lg bg-[var(--color-primary)]/15 border border-[var(--color-primary)]/30 flex items-center justify-center">
                     <Target className="w-4 h-4 text-[var(--color-primary)]" />
                   </div>
-                  <span className="text-sm font-black text-white tracking-tight">🎯 Obiettivi dell'Atleta</span>
+                  <span className="text-sm font-black text-white tracking-tight">Obiettivi dell&apos;Atleta</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setActiveTab('anamnesi')}
-                    className="flex items-center gap-1 text-[11px] font-black text-black bg-[var(--color-primary)] px-2.5 py-1 rounded-lg hover:bg-[var(--color-primary-hover)] transition-all shadow-sm cursor-pointer"
-                  >
-                    <FileText className="w-3.5 h-3.5" />
-                    <span>Dossier Anamnesi</span>
-                  </button>
-                  <button
-                    onClick={() => { setEditModalSection('obiettivi'); setIsEditModalOpen(true); }}
-                    className="flex items-center gap-1 text-[11px] font-bold text-[var(--color-primary)] hover:text-white px-2.5 py-1 rounded-lg hover:bg-[var(--color-primary)]/15 transition-colors cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Modifica</span>
-                  </button>
-                </div>
+                <button
+                  onClick={() => { setEditModalSection('obiettivi'); setIsEditModalOpen(true); }}
+                  className="flex items-center gap-1 text-[11px] font-bold text-[var(--color-primary)] hover:text-white px-2.5 py-1 rounded-lg hover:bg-[var(--color-primary)]/15 transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Modifica</span>
+                </button>
               </div>
               <div className="px-5 py-5 space-y-4">
                 {/* Tag discipline */}
@@ -641,7 +452,7 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
                     <p className="text-sm text-slate-500 mb-2">Nessun obiettivo definito per questo atleta.</p>
                     <button
                       onClick={() => { setEditModalSection('obiettivi'); setIsEditModalOpen(true); }}
-                      className="px-3 py-1.5 bg-[var(--color-primary)]/15 border border-[var(--color-primary)]/30 text-[var(--color-primary)] text-xs font-bold rounded-xl hover:bg-[var(--color-primary)]/25 transition-colors"
+                      className="px-3 py-1.5 bg-[var(--color-primary)]/15 border border-[var(--color-primary)]/30 text-[var(--color-primary)] text-xs font-bold rounded-xl hover:bg-[var(--color-primary)]/25 transition-colors cursor-pointer"
                     >
                       + Definisci obiettivi
                     </button>
@@ -662,149 +473,111 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
               </div>
             </div>
 
-            {/* ── 3. PARAMETRI FISICI ── */}
-            <CollapsibleSection title="Parametri Fisici & Misure" icon={<Scale className="w-4 h-4" />} defaultOpen={true} onEdit={() => setActiveTab('metriche')}>
-              <div className="space-y-3 pt-1">
-                {latestMetric ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                    <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Peso Attuale</span>
-                      <div className="flex items-center justify-between">
-                        <span className="text-base font-black text-white">{latestMetric.weight_kg ? `${latestMetric.weight_kg} kg` : '—'}</span>
-                        {weightDelta !== null && (<span className={`text-[10px] font-bold flex items-center gap-0.5 ${weightDelta < 0 ? 'text-emerald-400' : weightDelta > 0 ? 'text-amber-400' : 'text-slate-400'}`}>{weightDelta < 0 ? <TrendingDown className="w-3 h-3" /> : weightDelta > 0 ? <TrendingUp className="w-3 h-3" /> : null}{weightDelta > 0 ? `+${weightDelta}` : weightDelta} kg</span>)}
-                      </div>
-                    </div>
-                    <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Altezza & IMC</span>
-                      <span className="text-base font-black text-white">{latestMetric.height_cm ? `${latestMetric.height_cm} cm` : '—'}</span>
-                      {bmi !== null && <span className="text-[10px] font-bold text-amber-400 block">IMC: {bmi}</span>}
-                    </div>
-                    <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Massa Grassa</span>
-                      <span className="text-base font-black text-white">{latestMetric.body_fat_percentage ? `${latestMetric.body_fat_percentage}%` : '—'}</span>
-                    </div>
-                    <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Circ. Braccio</span>
-                      <span className="text-xs font-bold text-white block">{latestMetric.bicep_right_cm || latestMetric.bicep_left_cm ? `Dx: ${latestMetric.bicep_right_cm ?? '—'} | Sx: ${latestMetric.bicep_left_cm ?? '—'}` : '—'}</span>
-                    </div>
-                    <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Circ. Vita</span>
-                      <span className="text-base font-black text-white">{latestMetric.waist_cm ? `${latestMetric.waist_cm} cm` : '—'}</span>
-                    </div>
-                    <div className="p-3 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Circ. Coscia</span>
-                      <span className="text-xs font-bold text-white block">{latestMetric.thigh_right_cm || latestMetric.thigh_left_cm ? `Dx: ${latestMetric.thigh_right_cm ?? '—'} | Sx: ${latestMetric.thigh_left_cm ?? '—'}` : '—'}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500 py-2">Nessun parametro fisico ancora inserito.</p>
-                )}
-                <div className="flex justify-end pt-1">
-                  <button onClick={() => setActiveTab('metriche')} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--color-primary)]/10 text-[var(--color-primary)] border border-[var(--color-primary)]/30 text-xs font-bold hover:bg-[var(--color-primary)]/20 transition-colors">
-                    <Scale className="w-3.5 h-3.5" /><span>Storico Completo Misure</span>
-                  </button>
-                </div>
-              </div>
-            </CollapsibleSection>
-
-            {/* ── 4. DATI ANAGRAFICI ── */}
-            <CollapsibleSection title="Dati Anagrafici" icon={<User className="w-4 h-4" />} defaultOpen={false} onEdit={() => { setEditModalSection('anagrafica'); setIsEditModalOpen(true); }}>
-              <InfoRow label="Nome completo" value={safeFullName} />
-              <InfoRow label="Codice Fiscale" value={athlete.fiscalCode ? <span className="font-mono font-semibold tracking-wider text-slate-200">{athlete.fiscalCode}</span> : undefined} missing="Non fornito" />
-              <InfoRow label="Data di nascita" value={athlete.dateOfBirth ? (<div className="flex items-center gap-2"><span>{formatDate(athlete.dateOfBirth)}</span>{athleteAge !== null && (<span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-[var(--color-primary)] border border-slate-700">{athleteAge} anni</span>)}</div>) : '—'} />
-              <InfoRow label="Genere" value={athlete.gender ? ({ male: 'Uomo', female: 'Donna', other: 'Altro', prefer_not_to_say: 'Preferisce non indicare' }[athlete.gender]) : undefined} missing="Non specificato" />
-              <InfoRow label="Indirizzo" value={athlete.address} missing="Non specificato" />
-              <InfoRow label="Città / Prov." value={athlete.city ? `${athlete.city}${athlete.province ? ` (${athlete.province})` : ''}` : (athlete.province ? athlete.province : undefined)} missing="Non specificata" />
-            </CollapsibleSection>
-
-            {/* ── 5. CONTATTI ── */}
-            <CollapsibleSection title="Contatti & Canali" icon={<Phone className="w-4 h-4" />} defaultOpen={false} onEdit={() => { setEditModalSection('anagrafica'); setIsEditModalOpen(true); }}>
-              <InfoRow label="Telefono" value={athlete.phone ? (<div className="flex items-center gap-2 flex-wrap"><a href={`tel:${athlete.phone}`} className="text-[var(--color-primary)] hover:underline flex items-center gap-1 font-semibold"><Phone className="w-3.5 h-3.5" />{athlete.phone}</a><button onClick={() => { const msg = `Ciao ${athlete.firstName || safeFullName}, ti contatto da Builder Athlete Manager.`; window.open(`https://wa.me/${athlete.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(msg)}`, '_blank'); }} className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-[11px] font-bold hover:bg-emerald-500/20 transition-colors">WhatsApp</button></div>) : undefined} />
-              <InfoRow label="Telegram" value={athlete.telegramUsername || athlete.phone ? (<div className="flex items-center gap-2 flex-wrap"><span className="text-slate-200 font-semibold">{athlete.telegramUsername || athlete.phone}</span><button onClick={() => { const tgUser = athlete.telegramUsername?.trim(); if (tgUser) { window.open(`https://t.me/${tgUser.startsWith('@') ? tgUser.slice(1) : tgUser}`, '_blank'); } else if (athlete.phone) { window.open(`https://t.me/+${athlete.phone.replace(/[^0-9]/g, '')}`, '_blank'); }}} className="px-2 py-0.5 rounded-md bg-sky-500/10 text-sky-400 border border-sky-500/30 text-[11px] font-bold hover:bg-sky-500/20 transition-colors">Telegram</button></div>) : undefined} missing="Non specificato" />
-              <InfoRow label="Email" value={athlete.email ? (<a href={`mailto:${athlete.email}`} className="text-[var(--color-primary)] hover:underline flex items-center gap-1 font-semibold"><Mail className="w-3.5 h-3.5" />{athlete.email}</a>) : undefined} missing="Non fornita" />
-              <InfoRow label="Canale preferito" value={athlete.contactChannel ? (contactChannelLabel[athlete.contactChannel] || athlete.contactChannel) : undefined} />
-            </CollapsibleSection>
-
-            {/* ── 6. ABBONAMENTO ── */}
-            <CollapsibleSection title="Abbonamento & Rinnovi" icon={<BookOpen className="w-4 h-4" />} defaultOpen={false} onEdit={() => setActiveTab('abbonamenti')}>
-              <div className="space-y-3 pt-1">
-                <InfoRow label="Data Inizio" value={<div className="flex items-center gap-2"><span className="font-semibold">{formatDate(athlete.createdAt)}</span><span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-800 text-amber-400 border border-slate-700">da {coachingTenure}</span></div>} />
-                <InfoRow label="Pacchetto" value={activeSub ? <span className="font-black text-amber-400">{activeSub.packageName}</span> : <span className="text-slate-500 italic">Nessun pacchetto attivo</span>} />
-                <InfoRow label="Prossimo Rinnovo" value={activeSub?.endDate ? (<div className="flex items-center gap-2"><span className="font-bold text-white">{formatDate(activeSub.endDate)}</span>{daysToRenewal !== null && (<span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${daysToRenewal <= 7 ? 'bg-red-500/20 text-red-400 border border-red-500/30' : 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'}`}>{daysToRenewal > 0 ? `Tra ${daysToRenewal} gg` : daysToRenewal === 0 ? 'Oggi' : 'Scaduto'}</span>)}</div>) : 'Nessuna data fissata'} />
-              </div>
-            </CollapsibleSection>
-
-            {/* ── 7. CERTIFICATO MEDICO ── */}
-            <CollapsibleSection title="Certificato Medico" icon={<FileText className="w-4 h-4" />} defaultOpen={false} onEdit={() => { setEditModalSection('avanzato'); setIsEditModalOpen(true); }}>
-              <div className="py-1 space-y-3">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-slate-400 font-semibold uppercase">Tipologia:</span>
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs font-black text-amber-400 uppercase tracking-wider">{athlete.medicalCertificateType === 'non_agonistico' ? 'Non Agonistico' : 'Agonistico'}</span>
-                  </div>
-                  <span className={`text-xs font-black ${medicalStatus.color}`}>{medicalStatus.label}</span>
-                </div>
-                <InfoRow label="Scadenza" value={formatDate(athlete.medicalCertificateExpiryDate)} missing="Nessuna data" />
-                <InfoRow label="Note" value={athlete.medicalNotes} missing="Nessuna nota" />
-                <div className="flex items-center gap-2 pt-2 flex-wrap">
-                  <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Sollecito:</span>
-                  <button onClick={handleSendCertReminderWhatsApp} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-xs font-bold hover:bg-emerald-500/20 transition-all"><MessageCircle className="w-3.5 h-3.5" />WhatsApp</button>
-                  <button onClick={handleSendCertReminderTelegram} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/30 text-xs font-bold hover:bg-sky-500/20 transition-all"><Send className="w-3.5 h-3.5 text-sky-400" />Telegram</button>
-                </div>
-                {athlete.medicalCertificateUrl && (
-                  <div className="mt-2 flex items-center justify-between bg-slate-900 border border-slate-800 p-3 rounded-xl">
-                    <div className="flex items-center gap-2.5 text-xs font-bold text-emerald-400">
-                      <FileText className="w-4 h-4" />
-                      <span>Certificato Allegato</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (!athlete.medicalCertificateUrl) return;
-                        const url = await getSignedMedicalCertificateUrl(athlete.medicalCertificateUrl);
-                        if (url) {
-                          window.open(url, '_blank', 'noopener,noreferrer');
-                        } else {
-                          alert('Impossibile aprire il certificato. Riprova più tardi.');
-                        }
-                      }}
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--color-primary)] text-black hover:bg-[var(--color-primary-hover)] text-xs font-bold rounded-lg transition-colors cursor-pointer"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      Visualizza
-                    </button>
-                  </div>
-                )}
-              </div>
-            </CollapsibleSection>
-
-            {/* ── 8. AMMINISTRAZIONE ── */}
-            <CollapsibleSection title="Amministrazione" icon={<Activity className="w-4 h-4" />} defaultOpen={false} onEdit={() => { setEditModalSection('profilo'); setIsEditModalOpen(true); }}>
-              <div className="flex flex-col gap-3 pt-1">
-                <div className="flex items-center justify-between"><span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Stato Atleta</span><AthleteStatusBadge status={athlete.status} /></div>
-                <div className="flex items-center justify-between"><span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Pagamenti</span><PaymentStatusBadge status={athlete.paymentStatus} /></div>
-                <div className="flex items-center justify-between"><span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Coach</span><span className="text-sm text-slate-200 font-bold">{athlete.assignedCoachName || '—'}</span></div>
-                <InfoRow label="Fonte acquisizione" value={athlete.acquisitionSource ? (acquisitionSourceLabel[athlete.acquisitionSource] || athlete.acquisitionSource) : undefined} />
-                <InfoRow label="Codice Fiscale" value={athlete.fiscalCode ? <span className="font-mono font-semibold tracking-wider text-slate-200">{athlete.fiscalCode}</span> : undefined} missing="Non fornito" />
-                <InfoRow label="Indirizzo" value={athlete.address} missing="Non fornito" />
-              </div>
-            </CollapsibleSection>
-
-            {/* ── 9. CONTATTO DI EMERGENZA ── */}
-            <CollapsibleSection title="Contatto di Emergenza" icon={<Shield className="w-4 h-4" />} defaultOpen={false} onEdit={() => { setEditModalSection('avanzato'); setIsEditModalOpen(true); }}>
-              <InfoRow label="Nome" value={(athlete.emergencyContact as any)?.name} missing="Non specificato" />
-              <InfoRow label="Telefono" value={(athlete.emergencyContact as any)?.phone} missing="Non specificato" />
-              <InfoRow label="Relazione" value={(athlete.emergencyContact as any)?.relationship} missing="Non specificato" />
-            </CollapsibleSection>
-
-            {/* ── 10. CONSENSI ── */}
-            <CollapsibleSection title="Consensi" icon={<Shield className="w-4 h-4" />} defaultOpen={false} onEdit={() => { setEditModalSection('avanzato'); setIsEditModalOpen(true); }}>
-              <InfoRow label="Privacy" value={athlete.privacyConsent ? (<span className="text-emerald-400 font-semibold">✓ Acquisito{athlete.privacyConsentDate && formatDate(athlete.privacyConsentDate) !== '—' ? ` il ${formatDate(athlete.privacyConsentDate)}` : ''}</span>) : (<span className="text-red-400 font-semibold">✗ Non acquisito</span>)} />
-              <InfoRow label="Newsletter" value={athlete.newsletterConsent ? (<span className="text-emerald-400 font-semibold">✓ Consenso dato</span>) : (<span className="text-slate-500">Nessun consenso</span>)} />
-            </CollapsibleSection>
-
+            <CoachAnamnesisDossier
+              athleteId={athlete.id}
+              athleteName={safeFullName}
+              onNavigateToWorkouts={() => setAppActiveTab('schede')}
+              onNavigateToNutrition={() => setAppActiveTab('fabbisogno')}
+            />
           </div>
         );
+      case 'metriche':
+        return (
+          <MetricsTab
+            athleteId={athlete.id}
+            athleteName={safeFullName}
+            athleteBirthDate={athlete.dateOfBirth}
+            athleteGender={athlete.gender}
+            athleteHeightCm={latestMetric?.height_cm || undefined}
+            onNavigateToFullNutrition={() => setActiveTab('nutrizione')}
+          />
+        );
+      case 'panoramica': {
+        const genderLabel = athlete.gender
+          ? { male: 'Uomo', female: 'Donna', other: 'Altro', prefer_not_to_say: 'Preferisce non indicare' }[athlete.gender]
+          : undefined;
+        const birthAge = (() => {
+          if (!athlete.dateOfBirth) return null;
+          const d = new Date(athlete.dateOfBirth);
+          if (isNaN(d.getTime())) return null;
+          const today = new Date();
+          let age = today.getFullYear() - d.getFullYear();
+          const m = today.getMonth() - d.getMonth();
+          if (m < 0 || (m === 0 && today.getDate() < d.getDate())) age--;
+          return age >= 0 ? age : null;
+        })();
+        const cityProv = athlete.city
+          ? `${athlete.city}${athlete.province ? ` (${athlete.province})` : ''}`
+          : athlete.province || undefined;
+
+        return (
+          <div className="rounded-2xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] shadow-xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800/80">
+              <div className="flex items-center gap-2">
+                <User className="w-4 h-4 text-[var(--color-primary)]" />
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-200">
+                  Dati Anagrafici
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setEditModalSection('anagrafica'); setIsEditModalOpen(true); }}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-[var(--color-primary)] hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Modifica</span>
+              </button>
+            </div>
+
+            <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4">
+              <div className="space-y-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Nome completo</span>
+                <span className="text-sm font-semibold text-white block">{safeFullName}</span>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Data di nascita</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-slate-200">{formatDate(athlete.dateOfBirth)}</span>
+                  {birthAge !== null && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-[var(--color-primary)] border border-slate-700">
+                      {birthAge} anni
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Genere</span>
+                <span className="text-sm text-slate-200 block">
+                  {genderLabel ?? <span className="text-slate-600 italic">Non specificato</span>}
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Codice Fiscale</span>
+                <span className="text-sm font-mono font-semibold tracking-wider text-slate-200 block">
+                  {athlete.fiscalCode || <span className="font-sans font-normal text-slate-600 italic">Non fornito</span>}
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Indirizzo</span>
+                <span className="text-sm text-slate-200 block">
+                  {athlete.address || <span className="text-slate-600 italic">Non specificato</span>}
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Città / Prov.</span>
+                <span className="text-sm text-slate-200 block">
+                  {cityProv || <span className="text-slate-600 italic">Non specificata</span>}
+                </span>
+              </div>
+            </div>
+          </div>
+        );
+      }
 
 
       case 'note':
@@ -914,7 +687,7 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
                     <AdherenceRankBadge
                       adherence={adherenceData.score}
                       variant="full"
-                      showNextRank
+                      size="sm"
                     />
                   )}
                 </div>
@@ -929,8 +702,8 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
                       <Mail className="w-3.5 h-3.5 text-sky-400" /> {athlete.email}
                     </a>
                   )}
-                  {athlete.assignedCoachName && (
-                    <span className="text-slate-500">Coach: <strong className="text-slate-300">{athlete.assignedCoachName}</strong></span>
+                  {athlete.createdAt && (
+                    <span className="text-slate-500">Iscritto {formatDate(athlete.createdAt)}</span>
                   )}
                 </div>
               </div>
@@ -1015,48 +788,113 @@ export const AthleteDetailPage: React.FC<AthleteDetailPageProps> = ({ athleteId,
           </div>
         </div>
 
-        {/* QUICK STATS STRIP (SINTESI VISIVA 4 CARD) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-800/80">
+        {/* QUICK STATS STRIP (SINTESI ESSENZIALE 4 CARD) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-slate-800/80">
           {/* Abbonamento Attivo */}
-          <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800/80 space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Abbonamento Attivo</span>
+          <div className="px-3.5 py-2.5 rounded-2xl bg-slate-900/70 border border-slate-800/70 space-y-0.5">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Abbonamento</span>
             {activeSub ? (
-              <div>
-                <span className="text-xs font-black text-amber-400 block truncate">{activeSub.packageName || 'Abbonamento Attivo'}</span>
-                <span className="text-[10px] text-slate-400 block">Scadenza: {formatDate(activeSub.endDate)}</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-amber-400 truncate">{activeSub.packageName || 'Attivo'}</span>
+                <span className="text-[10px] text-slate-400 shrink-0">{formatDate(activeSub.endDate)}</span>
               </div>
             ) : (
-              <span className="text-xs font-bold text-slate-400 block">Nessun abbonamento attivo</span>
+              <span className="text-xs font-semibold text-slate-400 block">Nessuno attivo</span>
             )}
           </div>
 
-          {/* Pagamenti & Saldo */}
-          <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800/80 space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Stato Pagamenti</span>
-            <div className="flex items-center justify-between">
+          {/* Pagamenti */}
+          <div className="px-3.5 py-2.5 rounded-2xl bg-slate-900/70 border border-slate-800/70 space-y-0.5">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Pagamenti</span>
+            <div className="flex items-center justify-between gap-2">
               <PaymentStatusBadge status={athlete.paymentStatus} />
-              <span className="text-[10px] text-slate-400 font-semibold">Saldo in regola</span>
             </div>
           </div>
 
           {/* Certificato Medico */}
-          <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800/80 space-y-1">
+          <div className="px-3.5 py-2.5 rounded-2xl bg-slate-900/70 border border-slate-800/70 space-y-0.5">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Certificato Medico</span>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className={`text-xs font-bold ${medicalStatus.color}`}>{medicalStatus.label}</span>
               {athlete.medicalCertificateExpiryDate && (
-                <span className="text-[10px] text-slate-400">{formatDate(athlete.medicalCertificateExpiryDate)}</span>
+                <span className="text-[10px] text-slate-400 shrink-0">{formatDate(athlete.medicalCertificateExpiryDate)}</span>
               )}
             </div>
           </div>
 
-          {/* Contatti Rapidi */}
-          <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800/80 space-y-1">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Check-in & Presenze</span>
-            <div className="flex items-center justify-between text-xs font-bold text-emerald-400">
-              <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Atleta Attivo</span>
-              <span className="text-[10px] text-slate-500">Iscritto {formatDate(athlete.createdAt)}</span>
+          {/* Scheda di Allenamento Attiva */}
+          <div className="px-3.5 py-2.5 rounded-2xl bg-slate-900/70 border border-slate-800/70 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Scheda Attiva</span>
+              {athleteAssignedWorkouts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setAppActiveTab('progressioni')}
+                  className="text-[10px] font-bold text-cyan-400 hover:underline flex items-center gap-0.5 cursor-pointer"
+                >
+                  <TrendingUp className="w-3 h-3" /> Progressioni
+                </button>
+              )}
             </div>
+            {athleteAssignedWorkouts.length > 0 ? (() => {
+              const first = athleteAssignedWorkouts[0];
+              const tmpl = first.workout || coachTemplates.find(t => t.id === first.workout_id);
+              return (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAppActiveTab('schede')}
+                      className="text-xs font-bold text-white hover:text-cyan-400 transition-colors truncate text-left cursor-pointer"
+                      title={tmpl?.title || 'Scheda di Allenamento'}
+                    >
+                      {tmpl?.title || 'Scheda di Allenamento'}
+                    </button>
+                    {athleteAssignedWorkouts.length > 1 && (
+                      <span className="text-[10px] text-slate-500 font-bold shrink-0">+{athleteAssignedWorkouts.length - 1}</span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[10px] font-semibold text-slate-400">
+                      Target sett.
+                      {adherenceData && adherenceData.splitDaysCount > adherenceData.targetSessionsPerWeek
+                        ? ` (${adherenceData.splitDaysCount} gg rot.)`
+                        : ''}
+                    </span>
+                    <select
+                      aria-label="Target sedute settimanali"
+                      disabled={savingTargetFreq}
+                      value={(() => {
+                        const effective =
+                          first.id in localTargetOverride
+                            ? localTargetOverride[first.id]
+                            : first.target_sessions_per_week;
+                        return effective ? String(effective) : 'auto';
+                      })()}
+                      onChange={(e) => handleUpdateTargetFrequency(first.id, e.target.value)}
+                      className="bg-slate-950/90 border border-slate-700/80 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-cyan-300 focus:outline-none focus:border-cyan-400 cursor-pointer disabled:opacity-50"
+                    >
+                      <option value="auto">
+                        Auto ({adherenceData?.targetSessionsPerWeek ?? 4}×)
+                      </option>
+                      {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+                        <option key={n} value={String(n)}>
+                          {n}×/sett
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              );
+            })() : (
+              <button
+                type="button"
+                onClick={() => setAppActiveTab('schede')}
+                className="text-xs font-bold text-cyan-400 hover:underline cursor-pointer block"
+              >
+                + Assegna scheda
+              </button>
+            )}
           </div>
         </div>
       </div>

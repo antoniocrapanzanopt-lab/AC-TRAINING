@@ -642,7 +642,7 @@ export const WorkoutsPage: React.FC = () => {
     try {
       const res = await duplicateWorkoutTemplate(template.id);
       if (!res.success) throw new Error(res.error);
-      showSuccess(`Scheda "${template.title}" duplicata con successo!`);
+      showSuccess(`Scheda "${template.title}" duplicata nei template!`);
       if (res.newWorkoutId) {
         const { data: duplicated } = await supabase
           .from('workouts')
@@ -1001,7 +1001,7 @@ export const WorkoutsPage: React.FC = () => {
                               className="w-full text-left px-3 py-2 rounded-xl text-xs font-bold text-slate-300 hover:text-white hover:bg-slate-900 flex items-center gap-2 transition-colors cursor-pointer"
                             >
                               <Copy className="w-4 h-4 text-blue-400" />
-                              <span>Duplica scheda</span>
+                              <span>Duplica nel template</span>
                             </button>
 
                             <button

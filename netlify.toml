@@ -7,6 +7,17 @@
   to = "/index.html"
   status = 200
 
+# Header di sicurezza HTTP globali (anti-clickjacking, anti-sniffing, HSTS, privacy)
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains; preload"
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
+    Content-Security-Policy = "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; upgrade-insecure-requests"
+
 # Cache-Control: index.html e Service Worker sempre freschi ad ogni deploy (Zero Cache)
 [[headers]]
   for = "/"

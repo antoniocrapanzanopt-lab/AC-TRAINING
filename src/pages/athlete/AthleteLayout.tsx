@@ -12,12 +12,17 @@ import {
   Moon,
   Eye,
   ArrowLeft,
+  Lock,
+  PauseCircle,
+  BookOpen,
 } from 'lucide-react';
 import { AthleteDashboard } from './AthleteDashboard';
 import { WorkoutPlayer } from './WorkoutPlayer';
 import { AthleteProgressView } from './AthleteProgressView';
 import { AthleteProfileView } from './AthleteProfileView';
 import { AthleteCommunicationsFeed } from '../../components/athlete/AthleteCommunicationsFeed';
+import { AthleteTutorialModal } from '../../components/athlete/AthleteTutorialModal';
+import { AthleteInteractiveTour, TourPhase } from '../../components/athlete/AthleteInteractiveTour';
 import { ToastContainer } from '../../components/common/ToastContainer';
 import { WorkoutTemplate, WorkoutExercise } from '../../types/workout';
 import { getActiveWorkoutDraft } from '../../lib/offline/offlineWorkoutStorage';
@@ -47,6 +52,10 @@ export const AthleteLayout: React.FC = () => {
   const { effectiveTheme, accentColor, savePreferences } = useTheme();
   const { showSuccess } = useToast();
   const [dismissedPopupId, setDismissedPopupId] = useState<string | null>(null);
+  const [isTutorialOpen, setIsTutorialOpen] = useState(false);
+  const [isTourOpen, setIsTourOpen] = useState(false);
+  const [tourPhase, setTourPhase] = useState<TourPhase>('welcome');
+  const [isSimWorkoutActive, setIsSimWorkoutActive] = useState(false);
 
   const handleToggleTheme = () => {
     const nextMode: 'dark' | 'light' = effectiveTheme === 'dark' ? 'light' : 'dark';
@@ -188,6 +197,194 @@ export const AthleteLayout: React.FC = () => {
     setActiveTab('messages');
   };
 
+  const isAthleteBlocked = Boolean(
+    currentAthlete &&
+      (currentAthlete.status === 'inactive' ||
+        currentAthlete.status === 'suspended' ||
+        currentAthlete.status === 'archived')
+  );
+  const isSuspended = currentAthlete?.status === 'suspended';
+
+  // BLOCCO TOTALE PORTALE ATLETA per profili non attivi / sospesi / archiviati
+  // In Anteprima Cliente mostra esattamente la schermata di blocco che vede l'atleta, mantenendo la barra coach in alto.
+  if (isAthleteBlocked) {
+    return (
+      <div className="min-h-[100dvh] bg-[var(--color-surface)] text-[var(--color-text)] flex flex-col font-sans relative overflow-hidden">
+        {isReadOnlyPreview && (
+          <div className="sticky top-0 z-50 bg-zinc-950 border-b border-amber-500/50 px-3 sm:px-5 py-2 shadow-xl shadow-black/50">
+            <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-400 text-zinc-950 text-[10px] font-black uppercase tracking-wider shrink-0">
+                  <Eye className="w-3.5 h-3.5" />
+                  Anteprima Cliente • Sola Lettura
+                </span>
+                <select
+                  value={athleteId}
+                  onChange={(e) => setPreviewAthleteId(e.target.value)}
+                  aria-label="Seleziona atleta in anteprima"
+                  className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-100 focus:outline-none focus:border-amber-400 cursor-pointer max-w-[180px] sm:max-w-[240px]"
+                >
+                  {sortedPreviewAthletes.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.fullName || a.email || 'Atleta'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={exitPreview}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/40 text-xs font-black transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Torna al Gestionale Coach</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 flex items-center justify-center p-5 relative">
+          <div
+            className={`hidden dark:block pointer-events-none absolute top-1/4 left-1/2 -translate-x-1/2 w-[420px] h-[240px] rounded-full blur-[120px] ${
+              isSuspended ? 'bg-amber-500/15' : 'bg-rose-500/15'
+            }`}
+          />
+
+          <div className="relative w-full max-w-md rounded-3xl bg-[var(--color-panel)] border border-[var(--color-panel-border)] shadow-2xl p-6 sm:p-8 text-center space-y-5">
+            {/* Logo AC */}
+            <div className="force-dark w-16 h-16 rounded-full bg-zinc-950 border-2 border-amber-400 shadow-lg shadow-amber-500/15 mx-auto flex items-center justify-center overflow-hidden">
+              <img src="/ac-logo-transparent.png" alt="AC" className="w-full h-full object-contain scale-105" />
+            </div>
+
+            {/* Icona stato */}
+            <div
+              className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center border ${
+                isSuspended
+                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-500 dark:text-amber-400'
+                  : 'bg-rose-500/15 border-rose-500/35 text-rose-500 dark:text-rose-400'
+              }`}
+            >
+              {isSuspended ? <PauseCircle className="w-6 h-6" /> : <Lock className="w-6 h-6" />}
+            </div>
+
+            <div className="space-y-2">
+              <span
+                className={`inline-block px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border ${
+                  isSuspended
+                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/35'
+                    : 'bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-500/35'
+                }`}
+              >
+                {isSuspended ? 'Accesso Sospeso' : currentAthlete?.status === 'archived' ? 'Profilo Archiviato' : 'Account Non Attivo'}
+              </span>
+
+              <h1 className="text-xl sm:text-2xl font-black text-[var(--color-text)] tracking-tight">
+                {isSuspended ? 'Portale Temporaneamente Sospeso' : 'Portale Non Disponibile'}
+              </h1>
+
+              <p className="text-xs sm:text-sm text-[var(--color-text-muted)] leading-relaxed">
+                {isSuspended
+                  ? 'Il tuo accesso al portale atleta è temporaneamente sospeso. Contatta il tuo coach per riattivare il percorso.'
+                  : 'Il tuo profilo non è al momento attivo. Contatta il tuo coach se desideri riattivare l’accesso al portale.'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={isReadOnlyPreview ? exitPreview : logout}
+              className="w-full py-3 px-4 rounded-2xl bg-[var(--color-surface-strong)] hover:bg-rose-500/15 text-[var(--color-text)] hover:text-rose-500 border border-[var(--color-border)] hover:border-rose-500/40 text-sm font-black transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
+              {isReadOnlyPreview ? (
+                <>
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Torna al Gestionale Coach</span>
+                </>
+              ) : (
+                <>
+                  <LogOut className="w-4 h-4" />
+                  <span>Esci dal Portale</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <ToastContainer />
+      </div>
+    );
+  }
+
+  if (isSimWorkoutActive) {
+    const demoWorkout: WorkoutTemplate = {
+      id: 'demo-simulation-workout',
+      title: 'Scheda di Prova (Simulazione)',
+      description: 'Allenamento di esempio per provare la compilazione reale',
+      coach_id: 'demo-coach',
+      is_template: false,
+      total_weeks: 1,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    const demoExercises: WorkoutExercise[] = [
+      {
+        id: 'demo-ex-1',
+        workout_id: demoWorkout.id,
+        name: 'Panca Piana con Bilanciere',
+        sets: 3,
+        reps_target: '8-10',
+        rest_seconds: 90,
+        order_index: 0,
+        day_name: 'Giorno A',
+        week_number: 1,
+        target_weight: '60',
+        rir_target: '2',
+        tut: '3-0-1-0',
+        notes: 'Esempio: tocca i campi per inserire kg e ripetizioni reali.',
+      },
+      {
+        id: 'demo-ex-2',
+        workout_id: demoWorkout.id,
+        name: 'Lat Machine Presa Larga',
+        sets: 3,
+        reps_target: '10-12',
+        rest_seconds: 75,
+        order_index: 1,
+        day_name: 'Giorno A',
+        week_number: 1,
+        target_weight: '50',
+        rir_target: '2',
+        tut: '3-1-1-0',
+        notes: 'Esempio: quando salvi una serie parte il timer di recupero.',
+      },
+    ];
+
+    return (
+      <>
+        <WorkoutPlayer
+          workout={demoWorkout}
+          exercises={demoExercises}
+          targetAthleteId={athleteId}
+          targetWeekNumber={1}
+          targetDayName="Giorno A"
+          isReadOnlyPreview={true}
+          simulationBanner="SIMULAZIONE REALE • Compila kg, rip, note, timer e RPE: nessun dato verrà salvato sul tuo profilo"
+          onSimulationComplete={() => {
+            setIsSimWorkoutActive(false);
+            setTourPhase('progress');
+            setIsTourOpen(true);
+          }}
+          onClose={() => {
+            setIsSimWorkoutActive(false);
+            setTourPhase('progress');
+            setIsTourOpen(true);
+          }}
+        />
+        <ToastContainer />
+      </>
+    );
+  }
+
   if (activeWorkout) {
     return (
       <>
@@ -295,8 +492,19 @@ export const AthleteLayout: React.FC = () => {
           </div>
         </div>
 
-        {/* Toggle rapido tema Chiaro/Scuro + Logout */}
+        {/* Toggle rapido Guida + Tema Chiaro/Scuro + Logout */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsTutorialOpen(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 bg-[var(--color-surface-strong)] hover:border-cyan-400/60 text-[var(--color-text)] border border-[var(--color-border)] rounded-xl text-xs font-bold transition-all cursor-pointer shadow-sm"
+            title="Guida e spiegazione parametri (RPE, RIR, TUT)"
+            aria-label="Apri guida rapida"
+          >
+            <BookOpen className="w-4 h-4 text-cyan-500 dark:text-cyan-400 shrink-0" />
+            <span className="hidden sm:inline">Guida</span>
+          </button>
+
           <button
             type="button"
             onClick={handleToggleTheme}
@@ -388,10 +596,29 @@ export const AthleteLayout: React.FC = () => {
         )}
       </main>
       <ToastContainer />
+      <AthleteTutorialModal
+        isOpen={isTutorialOpen}
+        onClose={() => setIsTutorialOpen(false)}
+        onStartTour={() => {
+          setTourPhase('welcome');
+          setIsTourOpen(true);
+        }}
+      />
+      <AthleteInteractiveTour
+        isOpen={isTourOpen}
+        phase={tourPhase}
+        onPhaseChange={setTourPhase}
+        onStartWorkoutSimulation={() => {
+          setIsTourOpen(false);
+          setIsSimWorkoutActive(true);
+        }}
+        onClose={() => setIsTourOpen(false)}
+        onSelectTab={setActiveTab}
+      />
 
       {/* ─── FLOATING DYNAMIC ISLAND NAVBAR CON BADGE DI NOTIFICA IN-APP & SAFE AREA ─── */}
       <div className="fixed bottom-[max(0.75rem,calc(env(safe-area-inset-bottom,0px)+0.5rem))] inset-x-0 z-40 px-3 sm:px-4 flex items-center justify-center pointer-events-none">
-        <nav className="w-full max-w-md bg-slate-950/95 backdrop-blur-2xl border border-slate-800/90 p-1.5 rounded-[24px] grid grid-cols-4 gap-1.5 shadow-[0_16px_40px_rgba(0,0,0,0.65)] pointer-events-auto transition-colors duration-200">
+        <nav className="w-full max-w-md bg-slate-950/95 backdrop-blur-2xl border border-slate-800/90 p-1.5 rounded-[24px] grid grid-cols-4 gap-1 shadow-[0_16px_40px_rgba(0,0,0,0.65)] pointer-events-auto transition-colors duration-200">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

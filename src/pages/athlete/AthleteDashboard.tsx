@@ -609,15 +609,7 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
   const [isLoadingContract, setIsLoadingContract] = useState<boolean>(true);
   const [isContractModalOpen, setIsContractModalOpen] = useState<boolean>(false);
 
-  const [adherenceData, setAdherenceData] = useState<AdherenceScoreResult | null>(() => {
-    if (typeof window !== 'undefined' && athleteId) {
-      try {
-        const saved = localStorage.getItem(`ac_cached_adherence_${athleteId}`);
-        if (saved) return JSON.parse(saved);
-      } catch {}
-    }
-    return null;
-  });
+  const [adherenceData, setAdherenceData] = useState<AdherenceScoreResult | null>(null);
   const [isLoadingAdherence, setIsLoadingAdherence] = useState<boolean>(false);
   const [isUpdatingAdherence, setIsUpdatingAdherence] = useState<boolean>(false);
 
@@ -626,7 +618,7 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
     if (!athleteId) return;
     let isMounted = true;
 
-    // 1. Revalidazione silenziosa Indice Aderenza in background
+    // 1. Revalidazione silenziosa Indice Aderenza in background (solo cache in memoria, nessun localStorage)
     const loadAdherence = (isBackground = true, force = false) => {
       if (isBackground) {
         setIsUpdatingAdherence(true);
@@ -638,9 +630,6 @@ export const AthleteDashboard: React.FC<AthleteDashboardProps> = ({
         .then((data) => {
           if (isMounted) {
             setAdherenceData(data);
-            try {
-              localStorage.setItem(`ac_cached_adherence_${athleteId}`, JSON.stringify(data));
-            } catch {}
           }
         })
         .catch((e) => console.warn('[AthleteDashboard] Errore aderenza background:', e))

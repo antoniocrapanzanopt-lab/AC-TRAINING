@@ -20,6 +20,10 @@ export interface AdherenceScoreResult {
   borderClass: string;
   message: string;
   periodLabel: string; // 'Ultimi 28 giorni'
+  targetSessionsPerWeek: number;
+  splitDaysCount: number;
+  isTargetConfigured: boolean;
+  isCalibrating: boolean;
   pillars: {
     workouts: AdherencePillar;
     sets: AdherencePillar;
@@ -56,8 +60,13 @@ export interface AdherenceInputs {
   skippedWithReasonSessions: number;
   totalPrescribedSets: number;
   loggedSets: number;
-  setsWithRpeOrNotes: number;
+  weightedFeedbackPoints: number; // 0..loggedSets (0.6 per session RPE, 1.0 per note/log feedback)
   hasCompletedCheckinOrOnboarding: boolean;
+  targetSessionsPerWeek?: number;
+  splitDaysCount?: number;
+  isTargetConfigured?: boolean;
+  isCalibrating?: boolean;
+  checkinDetailLabel?: string;
   debugMeta?: {
     resolvedAthleteIds: string[];
     sessionsFound: number;
@@ -66,21 +75,54 @@ export interface AdherenceInputs {
   };
 }
 
+interface AssignedWorkoutExerciseRow {
+  id?: string;
+  sets?: number | null;
+  day_name?: string | null;
+  week_number?: number | null;
+}
+
+interface AssignedWorkoutRow {
+  id: string;
+  athlete_id: string;
+  workout_id: string;
+  is_active: boolean;
+  target_sessions_per_week?: number | null;
+  workouts?: {
+    title?: string;
+    total_weeks?: number;
+    workout_exercises?: AssignedWorkoutExerciseRow[];
+  } | null;
+}
+
+interface SessionRow {
+  id: string;
+  athlete_id: string;
+  status?: string | null;
+  skip_reason?: string | null;
+  start_time: string;
+  end_time?: string | null;
+  rpe?: number | null;
+  notes?: string | null;
+  day_name?: string | null;
+  week_number?: number | null;
+}
+
 // ─── CACHE IN MEMORIA & IN-FLIGHT DEDUPING ────────────────────────────────────
+// Nessun dato atleta salvato in localStorage (in linea con AGENTS.md).
 const CACHE_TTL_MS = 90 * 1000; // 90 secondi
 const adherenceMemoryCache = new Map<string, { result: AdherenceScoreResult; timestamp: number }>();
 const inFlightRequests = new Map<string, Promise<AdherenceScoreResult>>();
-const workoutDaysCache = new Map<string, number>();
+
+// Rileva se la migration target_sessions_per_week è stata applicata sul DB corrente
+let targetColumnSupported: boolean | null = null;
 
 /**
- * Invalida la cache locale e in memoria per uno o tutti gli atleti.
+ * Invalida la cache in memoria per uno o tutti gli atleti.
  */
 export function invalidateAdherenceCache(athleteId?: string) {
   if (athleteId) {
     adherenceMemoryCache.delete(athleteId);
-    try {
-      localStorage.removeItem(`ac_cached_adherence_${athleteId}`);
-    } catch {}
   } else {
     adherenceMemoryCache.clear();
   }
@@ -95,12 +137,191 @@ if (typeof window !== 'undefined') {
 }
 
 /**
+ * Determina la frequenza settimanale target:
+ * 1) Valore esplicito impostato dal Coach (target_sessions_per_week: 1..7)
+ * 2) Altrimenti numero giorni unici della scheda se ≤ 4
+ * 3) Per split da 5–6+ giorni senza target esplicito: fallback conservativo a 4×/sett
+ *    per non penalizzare gli atleti che ruotano la scheda su 3–4 sedute settimanali.
+ */
+function resolveWeeklyTarget(
+  explicitTarget: number | null | undefined,
+  splitDaysCount: number
+): { targetPerWeek: number; isConfigured: boolean } {
+  if (
+    typeof explicitTarget === 'number' &&
+    Number.isFinite(explicitTarget) &&
+    explicitTarget >= 1 &&
+    explicitTarget <= 7
+  ) {
+    return { targetPerWeek: Math.round(explicitTarget), isConfigured: true };
+  }
+  if (splitDaysCount <= 0) {
+    return { targetPerWeek: 3, isConfigured: false };
+  }
+  if (splitDaysCount <= 4) {
+    return { targetPerWeek: splitDaysCount, isConfigured: false };
+  }
+  return { targetPerWeek: 4, isConfigured: false };
+}
+
+/**
+ * Estrae le metriche strutturali di una scheda assegnata:
+ * numero giorni unici e mappa delle serie prescritte per singolo giorno/settimana.
+ */
+function extractWorkoutStructure(exercises: AssignedWorkoutExerciseRow[] | undefined) {
+  const safeExercises = exercises || [];
+  const uniqueDays = new Set<string>();
+  const setsByWeekDay = new Map<string, number>();
+  const setsByDayMax = new Map<string, number>();
+
+  for (const ex of safeExercises) {
+    const day = (ex.day_name || 'Giorno A').trim();
+    const week = ex.week_number || 1;
+    const setsCount = Math.max(0, Number(ex.sets) || 0);
+
+    uniqueDays.add(day);
+    const weekDayKey = `${week}::${day.toLowerCase()}`;
+    setsByWeekDay.set(weekDayKey, (setsByWeekDay.get(weekDayKey) || 0) + setsCount);
+  }
+
+  // Per ogni giorno calcola il totale di riferimento (prima settimana o media arrotondata)
+  setsByWeekDay.forEach((totalSets, key) => {
+    const [, dayLower] = key.split('::');
+    if (!setsByDayMax.has(dayLower) || totalSets > (setsByDayMax.get(dayLower) || 0)) {
+      setsByDayMax.set(dayLower, totalSets);
+    }
+  });
+
+  const dayTotals = Array.from(setsByDayMax.values()).filter((v) => v > 0);
+  const avgSetsPerSession =
+    dayTotals.length > 0
+      ? Math.max(1, Math.round(dayTotals.reduce((acc, v) => acc + v, 0) / dayTotals.length))
+      : 12;
+
+  return {
+    splitDaysCount: uniqueDays.size,
+    setsByWeekDay,
+    setsByDayMax,
+    avgSetsPerSession,
+  };
+}
+
+/**
+ * Calcola le serie effettivamente prescritte per una lista di sessioni reali,
+ * basandosi sul giorno/settimana effettivamente svolto dall'atleta.
+ */
+function computePrescribedSetsForSessions(
+  sessions: SessionRow[],
+  structure: ReturnType<typeof extractWorkoutStructure>
+): number {
+  const completed = sessions.filter((s) => isCompletedSession(s));
+  if (completed.length === 0) return 0;
+
+  let total = 0;
+  for (const s of completed) {
+    const dayLower = (s.day_name || '').trim().toLowerCase();
+    const weekNum = s.week_number || 1;
+    const weekDaySets = dayLower ? structure.setsByWeekDay.get(`${weekNum}::${dayLower}`) : undefined;
+    const dayFallbackSets = dayLower ? structure.setsByDayMax.get(dayLower) : undefined;
+    total += weekDaySets && weekDaySets > 0
+      ? weekDaySets
+      : dayFallbackSets && dayFallbackSets > 0
+      ? dayFallbackSets
+      : structure.avgSetsPerSession;
+  }
+
+  return Math.max(1, total);
+}
+
+/**
+ * Calcola il punteggio di feedback pesato (0..loggedSets):
+ * - Nota per singola serie: 1.0 (feedback pieno)
+ * - Nota di sessione significativa (≥ 2 caratteri): 1.0
+ * - Solo RPE di sessione (> 0): 0.7 (incoraggia anche note sintetiche)
+ */
+function computeFeedbackScoreInputs(
+  sessions: SessionRow[],
+  logs: { session_id: string; notes?: string | null }[]
+): { loggedSets: number; weightedFeedbackPoints: number } {
+  const loggedSets = logs.length;
+  if (loggedSets === 0) {
+    return { loggedSets: 0, weightedFeedbackPoints: 0 };
+  }
+
+  const sessionWeightMap = new Map<string, number>();
+  for (const s of sessions) {
+    const hasMeaningfulNote = Boolean(s.notes && s.notes.trim().length >= 2);
+    const hasRpe = s.rpe !== null && s.rpe !== undefined && Number(s.rpe) > 0;
+    if (hasMeaningfulNote) {
+      sessionWeightMap.set(s.id, 1.0);
+    } else if (hasRpe) {
+      sessionWeightMap.set(s.id, 0.7);
+    } else {
+      sessionWeightMap.set(s.id, 0);
+    }
+  }
+
+  let weighted = 0;
+  for (const l of logs) {
+    const hasLogNote = Boolean(l.notes && l.notes.trim().length >= 2);
+    if (hasLogNote) {
+      weighted += 1.0;
+    } else {
+      weighted += sessionWeightMap.get(l.session_id) || 0;
+    }
+  }
+
+  return { loggedSets, weightedFeedbackPoints: weighted };
+}
+
+/**
+ * Aggiorna la frequenza target settimanale (1-7) per una scheda assegnata.
+ * Ritorna { ok, needsMigration? } in modo sicuro.
+ */
+export async function updateAssignedWorkoutTargetFrequency(
+  assignmentId: string,
+  targetSessionsPerWeek: number | null,
+  athleteId?: string
+): Promise<{ ok: boolean; needsMigration?: boolean; error?: string }> {
+  try {
+    const sanitized =
+      targetSessionsPerWeek === null
+        ? null
+        : Math.min(7, Math.max(1, Math.round(targetSessionsPerWeek)));
+
+    const { error } = await supabase
+      .from('athlete_assigned_workouts')
+      .update({ target_sessions_per_week: sanitized })
+      .eq('id', assignmentId);
+
+    if (error) {
+      const msg = error.message || '';
+      if (msg.toLowerCase().includes('target_sessions_per_week') || error.code === '42703') {
+        targetColumnSupported = false;
+        return {
+          ok: false,
+          needsMigration: true,
+          error: 'Esegui prima la migration 20270102_adherence_target_frequency.sql su Supabase.',
+        };
+      }
+      return { ok: false, error: msg };
+    }
+
+    targetColumnSupported = true;
+    invalidateAdherenceCache(athleteId);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Errore imprevisto' };
+  }
+}
+
+/**
  * Calcola l'Indice Aderenza deterministico (0-100).
- * FORMULA UFFICIALE UNICA:
- * - 40% Costanza Sedute
- * - 30% Compilazione Serie
- * - 20% Feedback & RPE Tracking
- * - 10% Check-in & Anamnesi
+ * FORMULA UFFICIALE:
+ * - 40% Costanza Sedute (su target settimanale reale × 4 settimane)
+ * - 30% Compilazione Serie (sulle serie reali dei giorni effettivamente svolti)
+ * - 20% Feedback & RPE (note per serie/sessione e RPE)
+ * - 10% Check-in Periodico (ultimi 28 giorni)
  */
 export function computeAdherenceScore(inputs: AdherenceInputs): AdherenceScoreResult {
   const {
@@ -110,107 +331,138 @@ export function computeAdherenceScore(inputs: AdherenceInputs): AdherenceScoreRe
     skippedWithReasonSessions,
     totalPrescribedSets,
     loggedSets,
-    setsWithRpeOrNotes,
+    weightedFeedbackPoints,
     hasCompletedCheckinOrOnboarding,
+    targetSessionsPerWeek = 3,
+    splitDaysCount = targetSessionsPerWeek,
+    isTargetConfigured = false,
+    isCalibrating = false,
+    checkinDetailLabel,
     debugMeta,
   } = inputs;
 
   // 1. Pilastro Sedute (40%)
   const effectivePrescribed = Math.max(1, totalPrescribedSessions);
-  const effectiveCompleted = completedSessions + (skippedWithReasonSessions * 0.5);
+  const effectiveCompleted = completedSessions + skippedWithReasonSessions * 0.5;
   const workoutScore = Math.min(100, Math.max(0, Math.round((effectiveCompleted / effectivePrescribed) * 100)));
 
   // 2. Pilastro Compilazione Serie (30%)
-  const effectiveSetsPrescribed = Math.max(1, totalPrescribedSets);
-  const setsScore = Math.min(100, Math.max(0, Math.round((loggedSets / effectiveSetsPrescribed) * 100)));
+  // Se l'atleta non ha ancora svolto sedute, il punteggio serie è 0 (evita falsi positivi).
+  const effectiveSetsPrescribed = completedSessions > 0 ? Math.max(1, totalPrescribedSets) : Math.max(1, totalPrescribedSets);
+  const setsScore =
+    completedSessions === 0 && loggedSets === 0
+      ? 0
+      : Math.min(100, Math.max(0, Math.round((loggedSets / effectiveSetsPrescribed) * 100)));
 
   // 3. Pilastro Feedback & RPE (20%)
-  let feedbackScore = 100;
+  let feedbackScore = 0;
   if (loggedSets > 0) {
-    feedbackScore = Math.min(100, Math.max(0, Math.round((setsWithRpeOrNotes / loggedSets) * 100)));
-  } else if (completedSessions === 0) {
-    feedbackScore = 0;
+    feedbackScore = Math.min(100, Math.max(0, Math.round((weightedFeedbackPoints / loggedSets) * 100)));
   }
 
-  // 4. Pilastro Check-in & Anamnesi (10%)
+  // 4. Pilastro Check-in Periodico (10%)
   const checkinScore = hasCompletedCheckinOrOnboarding ? 100 : 0;
 
-  // Score Finale Unificato con Rounding Matematico Standard
+  // Score finale unificato
   const rawWeighted = workoutScore * 0.40 + setsScore * 0.30 + feedbackScore * 0.20 + checkinScore * 0.10;
   const totalScore = Math.min(100, Math.max(0, Math.round(rawWeighted)));
 
-  // Livelli e Tono Costruttivo basati sui Gradi Cavallereschi
   const rankResult = getAdherenceRank(totalScore);
-  const rankName = rankResult.rank?.name || 'Iniziato';
+  const rankName = isCalibrating ? 'In avvio' : (rankResult.rank?.name || 'Iniziato');
 
+  // Palette unificata in tutta l'app (coerente con AthleteAdherenceCard)
   let level: AdherenceScoreResult['level'] = 'optimal';
-  let label = rankName;
-  let colorClass = 'text-yellow-400';
-  let bgClass = 'bg-yellow-500/15';
-  let borderClass = 'border-yellow-500/30';
+  let colorClass = 'text-emerald-400';
+  let bgClass = 'bg-emerald-500/15';
+  let borderClass = 'border-emerald-500/30';
   let message = 'Eccellenza assoluta! Stai guidando il percorso ai vertici dell\'aderenza.';
 
-  if (totalScore < 50) {
-    level = 'critical';
-    label = rankName;
+  if (isCalibrating) {
+    level = 'attention';
     colorClass = 'text-cyan-400';
     bgClass = 'bg-cyan-500/15';
     borderClass = 'border-cyan-500/30';
-    message = 'Ogni seduta conta: mantieni la costanza e confrontati con il tuo coach per salire di grado!';
+    message = 'Prime sedute in corso: completa la prima settimana per calibrare il tuo grado!';
+  } else if (totalScore < 50) {
+    level = 'critical';
+    colorClass = 'text-rose-400';
+    bgClass = 'bg-rose-500/15';
+    borderClass = 'border-rose-500/30';
+    message = 'Ogni seduta conta: riprendi il ritmo e confrontati con il tuo coach per salire di grado!';
   } else if (totalScore < 75) {
     level = 'attention';
-    label = rankName;
-    colorClass = 'text-emerald-400';
-    bgClass = 'bg-emerald-500/15';
-    borderClass = 'border-emerald-500/30';
-    message = 'Ottima base di lavoro: con un po\' di regolarità in più sbloccherai il prossimo grado d\'onore!';
-  } else if (totalScore < 90) {
-    level = 'good';
-    label = rankName;
     colorClass = 'text-amber-400';
     bgClass = 'bg-amber-500/15';
     borderClass = 'border-amber-500/30';
-    message = 'Prestazioni eccellenti! Continua a registrare carichi e feedback per puntare ai massimi gradi.';
+    message = 'Buona base di lavoro: con un po\' di regolarità in più sbloccherai il prossimo grado!';
+  } else if (totalScore < 90) {
+    level = 'good';
+    colorClass = 'text-cyan-400';
+    bgClass = 'bg-cyan-500/15';
+    borderClass = 'border-cyan-500/30';
+    message = 'Prestazioni solide! Continua a registrare carichi e feedback per puntare all\'eccellenza.';
   }
 
-  const result: AdherenceScoreResult = {
+  const rotationSuffix =
+    splitDaysCount > targetSessionsPerWeek
+      ? ` · rotazione ${splitDaysCount} gg`
+      : '';
+
+  const workoutsDetail =
+    skippedWithReasonSessions > 0
+      ? `${skippedWithReasonSessions} motivate · Target ${targetSessionsPerWeek}×/sett${rotationSuffix}`
+      : `Target ${targetSessionsPerWeek}×/sett${rotationSuffix}`;
+
+  const roundedFeedbackLogs = Math.round(weightedFeedbackPoints);
+
+  return {
     athleteId,
     score: totalScore,
     level,
-    label,
+    label: rankName,
     colorClass,
     bgClass,
     borderClass,
     message,
     periodLabel: 'Ultimi 28 giorni',
+    targetSessionsPerWeek,
+    splitDaysCount,
+    isTargetConfigured,
+    isCalibrating,
     pillars: {
       workouts: {
         name: 'Sedute',
         weightPercent: 40,
         score: workoutScore,
         label: `${completedSessions}/${effectivePrescribed} svolte`,
-        detail: skippedWithReasonSessions > 0 ? `${skippedWithReasonSessions} motivate` : 'Frequenza sedute',
+        detail: workoutsDetail,
       },
       sets: {
         name: 'Compilazione',
         weightPercent: 30,
         score: setsScore,
-        label: `${loggedSets}/${effectiveSetsPrescribed} serie`,
-        detail: 'Carichi e ripetizioni',
+        label:
+          completedSessions === 0
+            ? '0 serie registrate'
+            : `${loggedSets}/${effectiveSetsPrescribed} serie`,
+        detail:
+          completedSessions === 0
+            ? 'In attesa della 1ª seduta'
+            : 'Serie reali dei giorni svolti',
       },
       feedback: {
         name: 'Feedback',
         weightPercent: 20,
         score: feedbackScore,
         label: `${feedbackScore}% accuratezza`,
-        detail: 'RIR, RPE e note',
+        detail: 'Note per esercizio e RPE seduta',
       },
       checkins: {
         name: 'Check-in',
         weightPercent: 10,
         score: checkinScore,
-        label: hasCompletedCheckinOrOnboarding ? 'Completato' : 'In attesa',
-        detail: 'Anamnesi e questionari',
+        label: hasCompletedCheckinOrOnboarding ? 'Aggiornato' : 'Da aggiornare',
+        detail: checkinDetailLabel || 'Misure o check-in ultimi 28 gg',
       },
     },
     stats: {
@@ -219,7 +471,7 @@ export function computeAdherenceScore(inputs: AdherenceInputs): AdherenceScoreRe
       totalWorkoutsSkippedMotivated: skippedWithReasonSessions,
       totalSetsPrescribed: effectiveSetsPrescribed,
       totalSetsLogged: loggedSets,
-      totalSetsWithFeedback: setsWithRpeOrNotes,
+      totalSetsWithFeedback: roundedFeedbackLogs,
       hasCheckinCompleted: hasCompletedCheckinOrOnboarding,
     },
     debug: {
@@ -231,18 +483,64 @@ export function computeAdherenceScore(inputs: AdherenceInputs): AdherenceScoreRe
       setsScore,
       feedbackScore,
       checkinScore,
-      finalFormula: `(${workoutScore} * 0.40) + (${setsScore} * 0.30) + (${feedbackScore} * 0.20) + (${checkinScore} * 0.10) = ${rawWeighted.toFixed(2)} -> ${totalScore}`,
+      finalFormula: `(${workoutScore}*0.40)+(${setsScore}*0.30)+(${feedbackScore}*0.20)+(${checkinScore}*0.10)=${rawWeighted.toFixed(2)}->${totalScore}`,
     },
     calculatedAt: new Date().toISOString(),
   };
-
-  return result;
 }
 
 /**
- * Recupera l'Indice Aderenza per un singolo atleta con cache, in-flight deduping e query consolidate.
+ * Helper sicuro per leggere athlete_assigned_workouts con fallback se target_sessions_per_week
+ * non è ancora presente sul database.
  */
-export async function fetchAthleteAdherenceData(athleteId: string, forceRefresh = false): Promise<AdherenceScoreResult> {
+async function fetchActiveAssignments(
+  athleteIds: string[],
+  singleAthlete = false
+): Promise<AssignedWorkoutRow[]> {
+  const selectWithTarget =
+    'id, athlete_id, workout_id, is_active, target_sessions_per_week, workouts(title, total_weeks, workout_exercises(id, sets, day_name, week_number))';
+  const selectFallback =
+    'id, athlete_id, workout_id, is_active, workouts(title, total_weeks, workout_exercises(id, sets, day_name, week_number))';
+
+  const runQuery = async (cols: string) => {
+    let q = supabase
+      .from('athlete_assigned_workouts')
+      .select(cols)
+      .eq('is_active', true);
+    q = singleAthlete ? q.eq('athlete_id', athleteIds[0]).limit(1) : q.in('athlete_id', athleteIds);
+    return await q;
+  };
+
+  if (targetColumnSupported !== false) {
+    const res = await runQuery(selectWithTarget);
+    if (!res.error) {
+      targetColumnSupported = true;
+      return (res.data || []) as unknown as AssignedWorkoutRow[];
+    }
+    const msg = (res.error.message || '').toLowerCase();
+    if (msg.includes('target_sessions_per_week') || res.error.code === '42703') {
+      targetColumnSupported = false;
+    } else {
+      console.warn('[adherenceService] Warning query assegnazioni:', res.error.message);
+      return [];
+    }
+  }
+
+  const fallbackRes = await runQuery(selectFallback);
+  if (fallbackRes.error) {
+    console.warn('[adherenceService] Warning fallback assegnazioni:', fallbackRes.error.message);
+    return [];
+  }
+  return (fallbackRes.data || []) as unknown as AssignedWorkoutRow[];
+}
+
+/**
+ * Recupera l'Indice Aderenza per un singolo atleta (strict ultimi 28 giorni, zero fallback storici).
+ */
+export async function fetchAthleteAdherenceData(
+  athleteId: string,
+  forceRefresh = false
+): Promise<AdherenceScoreResult> {
   if (!athleteId) {
     return computeAdherenceScore({
       athleteId: 'unknown',
@@ -251,12 +549,12 @@ export async function fetchAthleteAdherenceData(athleteId: string, forceRefresh 
       skippedWithReasonSessions: 0,
       totalPrescribedSets: 144,
       loggedSets: 0,
-      setsWithRpeOrNotes: 0,
+      weightedFeedbackPoints: 0,
       hasCompletedCheckinOrOnboarding: false,
+      isCalibrating: true,
     });
   }
 
-  // 1. Controllo cache in memoria
   const now = Date.now();
   if (!forceRefresh) {
     const cached = adherenceMemoryCache.get(athleteId);
@@ -265,38 +563,29 @@ export async function fetchAthleteAdherenceData(athleteId: string, forceRefresh 
     }
   }
 
-  // 2. Controllo richieste in-flight identiche (deduping)
   if (inFlightRequests.has(athleteId)) {
     return inFlightRequests.get(athleteId)!;
   }
 
   const fetchPromise = (async () => {
     try {
-      // 1. Risoluzione ID rapida (in un set)
       const matchingIds = new Set<string>([athleteId]);
-
-      // 2. Finestra temporale 28 giorni
       const twentyEightDaysAgo = new Date();
       twentyEightDaysAgo.setDate(twentyEightDaysAgo.getDate() - 28);
-      const dateLimit = twentyEightDaysAgo.toISOString();
+      const dateLimitIso = twentyEightDaysAgo.toISOString();
+      const dateLimitDay = dateLimitIso.slice(0, 10);
 
-      // 3. Esegui in un unico blocco parallelo le query essenziali
-      const [sessionsRes, assignedRes, athRecordRes] = await Promise.all([
+      // 1. Query principali in parallelo
+      const [sessionsRes, assignedList, athRecordRes] = await Promise.all([
         supabase
           .from('workout_sessions')
-          .select('id, athlete_id, status, skip_reason, start_time, end_time, rpe, notes')
+          .select('id, athlete_id, status, skip_reason, start_time, end_time, rpe, notes, day_name, week_number')
           .eq('athlete_id', athleteId)
-          .gte('start_time', dateLimit),
-        supabase
-          .from('athlete_assigned_workouts')
-          .select('id, athlete_id, workout_id, is_active, workouts(title, total_weeks, workout_exercises(day_name))')
-          .eq('athlete_id', athleteId)
-          .eq('is_active', true)
-          .limit(1)
-          .maybeSingle(),
+          .gte('start_time', dateLimitIso),
+        fetchActiveAssignments([athleteId], true),
         supabase
           .from('athletes')
-          .select('id, auth_user_id, goals, medical_cert_notes')
+          .select('id, auth_user_id, created_at')
           .or(`id.eq.${athleteId},auth_user_id.eq.${athleteId}`)
           .maybeSingle(),
       ]);
@@ -308,115 +597,92 @@ export async function fetchAthleteAdherenceData(athleteId: string, forceRefresh 
 
       const idList = Array.from(matchingIds);
 
-      // Risoluzione Onboarding / Check-in multi-source robusta
-      const [onboardingRes, notesRes] = await Promise.all([
+      // 2. Check-in periodico reale (ultimi 28 giorni): metriche corporee oppure onboarding aggiornato di recente
+      const [metricsRecentRes, onboardingRecentRes] = await Promise.all([
+        supabase
+          .from('athlete_metrics')
+          .select('id, date')
+          .in('athlete_id', idList)
+          .gte('date', dateLimitDay)
+          .limit(1),
         supabase
           .from('athlete_onboarding_responses')
-          .select('id, status')
+          .select('id, status, updated_at')
           .in('athlete_id', idList)
+          .eq('status', 'completed')
           .order('updated_at', { ascending: false })
           .limit(1)
           .maybeSingle(),
-        supabase
-          .from('athlete_notes')
-          .select('id, content')
-          .in('athlete_id', idList)
-          .eq('category', 'medical')
-          .order('created_at', { ascending: false })
-          .limit(5),
       ]);
 
-      // Verifica completamento check-in/onboarding su tutte le sorgenti
-      let hasCompletedCheckinOrOnboarding = onboardingRes.data?.status === 'completed';
-      if (!hasCompletedCheckinOrOnboarding && notesRes.data) {
-        const hasBackupOnboarding = notesRes.data.some((n) => n.content?.startsWith('[AC_ONBOARDING_DATA]:'));
-        if (hasBackupOnboarding) {
-          hasCompletedCheckinOrOnboarding = true;
-        }
-      }
-      if (!hasCompletedCheckinOrOnboarding && athRecordRes.data && (athRecordRes.data.goals || athRecordRes.data.medical_cert_notes)) {
-        hasCompletedCheckinOrOnboarding = true;
-      }
+      const createdAtMs = athRecordRes.data?.created_at
+        ? new Date(athRecordRes.data.created_at).getTime()
+        : null;
+      const isNewAthleteFirst28 = createdAtMs !== null && Date.now() - createdAtMs < 28 * 24 * 60 * 60 * 1000;
+      const isNewAthleteFirst7 = createdAtMs !== null && Date.now() - createdAtMs < 7 * 24 * 60 * 60 * 1000;
 
-      // Se l'atleta ha un auth_user_id separato, esegui eventuale fallback sessioni se vuote
-      let sessions = sessionsRes.data || [];
+      const hasRecentMetricCheckin = Boolean(metricsRecentRes.data && metricsRecentRes.data.length > 0);
+      const onboardingUpdatedMs = onboardingRecentRes.data?.updated_at
+        ? new Date(onboardingRecentRes.data.updated_at).getTime()
+        : null;
+      const hasRecentOnboarding =
+        onboardingRecentRes.data?.status === 'completed' &&
+        (isNewAthleteFirst28 || (onboardingUpdatedMs !== null && Date.now() - onboardingUpdatedMs <= 28 * 24 * 60 * 60 * 1000));
+
+      const hasCompletedCheckin = hasRecentMetricCheckin || hasRecentOnboarding;
+      const checkinDetailLabel = hasRecentMetricCheckin
+        ? 'Misure aggiornate negli ultimi 28 gg'
+        : hasRecentOnboarding
+        ? 'Onboarding completato di recente'
+        : 'Registra peso o check-in (ultimi 28 gg)';
+
+      // 3. Se auth_user_id è diverso, controlla sessioni sull'id alternativo (MA sempre entro gli ultimi 28 gg!)
+      let sessions: SessionRow[] = (sessionsRes.data || []) as SessionRow[];
       if (sessions.length === 0 && matchingIds.size > 1) {
         const { data: fallbackSessions } = await supabase
           .from('workout_sessions')
-          .select('id, athlete_id, status, skip_reason, start_time, end_time, rpe, notes')
+          .select('id, athlete_id, status, skip_reason, start_time, end_time, rpe, notes, day_name, week_number')
           .in('athlete_id', idList)
-          .gte('start_time', dateLimit);
-        if (fallbackSessions) sessions = fallbackSessions;
-      }
-
-      // Se non ci sono sessioni negli ultimi 28 gg, recupera le ultime sessioni storiche dell'atleta
-      // per non mostrare 0% a chi ha uno storico attivo (es. al cambio scheda o rientro)
-      if (sessions.length === 0) {
-        const { data: recentHistoricalSessions } = await supabase
-          .from('workout_sessions')
-          .select('id, athlete_id, status, skip_reason, start_time, end_time, rpe, notes')
-          .in('athlete_id', idList)
-          .order('start_time', { ascending: false })
-          .limit(12);
-        if (recentHistoricalSessions && recentHistoricalSessions.length > 0) {
-          sessions = recentHistoricalSessions;
-        }
+          .gte('start_time', dateLimitIso);
+        if (fallbackSessions) sessions = fallbackSessions as SessionRow[];
       }
 
       const completedSessions = sessions.filter((s) => isCompletedSession(s)).length;
-      const skippedWithReasonSessions = sessions.filter((s) => s.status === 'skipped' && Boolean(s.skip_reason)).length;
+      const skippedWithReasonSessions = sessions.filter(
+        (s) => s.status === 'skipped' && Boolean(s.skip_reason)
+      ).length;
 
-      // 4. Determina giorni a settimana dal join o cache
-      let weeklyDays = 3;
-      const assignedWorkout = assignedRes.data?.workouts as unknown as { workout_exercises?: { day_name?: string }[] } | null;
-      const assignedWorkoutId = assignedRes.data?.workout_id;
+      // 4. Struttura scheda attiva & frequenza target settimanale
+      const assignment = assignedList[0] || null;
+      const structure = extractWorkoutStructure(assignment?.workouts?.workout_exercises);
+      const { targetPerWeek, isConfigured } = resolveWeeklyTarget(
+        assignment?.target_sessions_per_week,
+        structure.splitDaysCount
+      );
+      const totalPrescribedSessions = targetPerWeek * 4;
 
-      if (assignedWorkoutId && workoutDaysCache.has(assignedWorkoutId)) {
-        weeklyDays = workoutDaysCache.get(assignedWorkoutId)!;
-      } else if (assignedWorkout?.workout_exercises && assignedWorkout.workout_exercises.length > 0) {
-        const uniqueDays = new Set(assignedWorkout.workout_exercises.map((e) => e.day_name).filter(Boolean));
-        if (uniqueDays.size > 0) {
-          weeklyDays = uniqueDays.size;
-          if (assignedWorkoutId) workoutDaysCache.set(assignedWorkoutId, weeklyDays);
-        }
-      }
-
-      const totalPrescribedSessions = weeklyDays * 4;
-
-      // 5. Calcolo serie e feedback (Query mirata ultra-leggera)
+      // 5. Log degli esercizi nelle sessioni reali degli ultimi 28 giorni
       const sessionIds = sessions.map((s) => s.id);
-      let loggedSets = 0;
-      let setsWithFeedback = 0;
-
+      let logs: { session_id: string; notes?: string | null }[] = [];
       if (sessionIds.length > 0) {
-        const { data: logs } = await supabase
+        const { data: logsData } = await supabase
           .from('exercise_logs')
           .select('session_id, notes')
           .in('session_id', sessionIds);
-
-        if (logs && logs.length > 0) {
-          loggedSets = logs.length;
-          const sessionFeedbackMap = new Map<string, boolean>();
-          sessions.forEach((s) => {
-            const hasSessionFeedback = (s.rpe !== null && s.rpe !== undefined && Number(s.rpe) > 0) || (Boolean(s.notes) && s.notes.trim().length > 0);
-            sessionFeedbackMap.set(s.id, hasSessionFeedback);
-          });
-
-          setsWithFeedback = logs.filter((l) => {
-            const hasLogNotes = Boolean(l.notes && l.notes.trim().length > 0);
-            const hasSessionNotes = sessionFeedbackMap.get(l.session_id) || false;
-            return hasLogNotes || hasSessionNotes;
-          }).length;
-        }
+        if (logsData) logs = logsData;
       }
 
-      // Calcolo serie previste equo e contestualizzato:
-      // Se l'atleta ha completato sedute, le serie attese sono proporzionate alle sedute svolte (~14 serie a seduta),
-      // evitando di penalizzare con l'intero monte serie futuro mensile di 28 giorni.
-      const expectedSets = completedSessions > 0
-        ? Math.max(1, completedSessions * 14)
-        : Math.max(1, totalPrescribedSessions * 14);
-      const totalPrescribedSets = Math.max(loggedSets, expectedSets);
+      const { loggedSets, weightedFeedbackPoints } = computeFeedbackScoreInputs(sessions, logs);
+
+      // 6. Serie prescritte REALI per i giorni effettivamente svolti (non numero fisso 14)
+      const totalPrescribedSets =
+        completedSessions > 0
+          ? Math.max(loggedSets > 0 ? Math.min(loggedSets, computePrescribedSetsForSessions(sessions, structure)) : 1, computePrescribedSetsForSessions(sessions, structure))
+          : Math.max(1, totalPrescribedSessions * structure.avgSetsPerSession);
+
+      // 7. Stato di calibrazione per nuovi iscritti o atleti senza scheda attiva
+      const isCalibrating =
+        !assignment || (isNewAthleteFirst7 && completedSessions < 2);
 
       const result = computeAdherenceScore({
         athleteId,
@@ -425,36 +691,35 @@ export async function fetchAthleteAdherenceData(athleteId: string, forceRefresh 
         skippedWithReasonSessions,
         totalPrescribedSets,
         loggedSets,
-        setsWithRpeOrNotes: setsWithFeedback,
-        hasCompletedCheckinOrOnboarding,
+        weightedFeedbackPoints,
+        hasCompletedCheckinOrOnboarding: hasCompletedCheckin,
+        targetSessionsPerWeek: targetPerWeek,
+        splitDaysCount: structure.splitDaysCount,
+        isTargetConfigured: isConfigured,
+        isCalibrating,
+        checkinDetailLabel,
         debugMeta: {
           resolvedAthleteIds: idList,
           sessionsFound: sessions.length,
           logsFound: loggedSets,
-          onboardingStatus: hasCompletedCheckinOrOnboarding ? 'completed' : (onboardingRes.data?.status || 'none'),
+          onboardingStatus: hasCompletedCheckin ? 'recent_ok' : 'due',
         },
       });
 
-      // Salva in cache memoria e localStorage
       adherenceMemoryCache.set(athleteId, { result, timestamp: Date.now() });
-      try {
-        localStorage.setItem(`ac_cached_adherence_${athleteId}`, JSON.stringify(result));
-      } catch {}
-
       return result;
     } catch (err) {
       console.error('[adherenceService] Errore:', err);
-      const fallback = computeAdherenceScore({
+      return computeAdherenceScore({
         athleteId,
         totalPrescribedSessions: 12,
         completedSessions: 0,
         skippedWithReasonSessions: 0,
         totalPrescribedSets: 144,
         loggedSets: 0,
-        setsWithRpeOrNotes: 0,
+        weightedFeedbackPoints: 0,
         hasCompletedCheckinOrOnboarding: false,
       });
-      return fallback;
     } finally {
       inFlightRequests.delete(athleteId);
     }
@@ -465,10 +730,11 @@ export async function fetchAthleteAdherenceData(athleteId: string, forceRefresh 
 }
 
 /**
- * Caricamento Batch Consolidato (1 sola tornata di query per decine di atleti contemporaneamente).
- * Perfetto per la lista atleti e overview team.
+ * Caricamento Batch Consolidato (allineato al 100% con fetchAthleteAdherenceData).
  */
-export async function fetchBatchAthletesAdherence(athleteIds: string[]): Promise<Record<string, AdherenceScoreResult>> {
+export async function fetchBatchAthletesAdherence(
+  athleteIds: string[]
+): Promise<Record<string, AdherenceScoreResult>> {
   const resultRecord: Record<string, AdherenceScoreResult> = {};
   if (!athleteIds || athleteIds.length === 0) return resultRecord;
 
@@ -492,79 +758,75 @@ export async function fetchBatchAthletesAdherence(athleteIds: string[]): Promise
   try {
     const twentyEightDaysAgo = new Date();
     twentyEightDaysAgo.setDate(twentyEightDaysAgo.getDate() - 28);
-    const dateLimit = twentyEightDaysAgo.toISOString();
+    const dateLimitIso = twentyEightDaysAgo.toISOString();
+    const dateLimitDay = dateLimitIso.slice(0, 10);
 
-    // 1. Esegui query aggregate per tutti gli atleti inclusi profili e note onboarding
-    const [sessionsRes, assignedRes, onboardingRes, athletesRes, notesRes] = await Promise.all([
+    const [sessionsRes, assignedList, metricsRes, onboardingRes, athletesRes] = await Promise.all([
       supabase
         .from('workout_sessions')
-        .select('id, athlete_id, status, skip_reason, start_time, end_time, rpe, notes')
+        .select('id, athlete_id, status, skip_reason, start_time, end_time, rpe, notes, day_name, week_number')
         .in('athlete_id', idsToFetch)
-        .gte('start_time', dateLimit),
+        .gte('start_time', dateLimitIso),
+      fetchActiveAssignments(idsToFetch, false),
       supabase
-        .from('athlete_assigned_workouts')
-        .select('id, athlete_id, workout_id, is_active, workouts(title, total_weeks, workout_exercises(day_name))')
+        .from('athlete_metrics')
+        .select('athlete_id, date')
         .in('athlete_id', idsToFetch)
-        .eq('is_active', true),
+        .gte('date', dateLimitDay),
       supabase
         .from('athlete_onboarding_responses')
-        .select('athlete_id, status')
-        .in('athlete_id', idsToFetch),
+        .select('athlete_id, status, updated_at')
+        .in('athlete_id', idsToFetch)
+        .eq('status', 'completed'),
       supabase
         .from('athletes')
-        .select('id, goals, medical_cert_notes')
+        .select('id, created_at')
         .in('id', idsToFetch),
-      supabase
-        .from('athlete_notes')
-        .select('athlete_id, content')
-        .in('athlete_id', idsToFetch)
-        .eq('category', 'medical'),
     ]);
 
-    const allSessions = sessionsRes.data || [];
-    const allAssigned = assignedRes.data || [];
+    const allSessions = (sessionsRes.data || []) as SessionRow[];
+    const allMetrics = metricsRes.data || [];
     const allOnboarding = onboardingRes.data || [];
     const allAthletes = athletesRes.data || [];
-    const allNotes = notesRes.data || [];
 
-    // Mappa sessioni per atleta
-    const sessionsByAthlete = new Map<string, typeof allSessions>();
+    const sessionsByAthlete = new Map<string, SessionRow[]>();
     allSessions.forEach((s) => {
       const list = sessionsByAthlete.get(s.athlete_id) || [];
       list.push(s);
       sessionsByAthlete.set(s.athlete_id, list);
     });
 
-    // Mappa assegnazioni per atleta
-    const assignedByAthlete = new Map<string, (typeof allAssigned)[0]>();
-    allAssigned.forEach((a) => {
+    const assignedByAthlete = new Map<string, AssignedWorkoutRow>();
+    assignedList.forEach((a) => {
       if (!assignedByAthlete.has(a.athlete_id)) {
         assignedByAthlete.set(a.athlete_id, a);
       }
     });
 
-    // Mappa onboarding per atleta (con supporto a note e profilo)
-    const onboardingByAthlete = new Map<string, boolean>();
-    allOnboarding.forEach((o) => {
-      if (o.status === 'completed') {
-        onboardingByAthlete.set(o.athlete_id, true);
-      }
-    });
-    allNotes.forEach((n) => {
-      if (n.content?.startsWith('[AC_ONBOARDING_DATA]:')) {
-        onboardingByAthlete.set(n.athlete_id, true);
-      }
-    });
+    const createdAtMap = new Map<string, number>();
     allAthletes.forEach((ath) => {
-      if (ath.goals || ath.medical_cert_notes) {
-        onboardingByAthlete.set(ath.id, true);
+      if (ath.created_at) {
+        createdAtMap.set(ath.id, new Date(ath.created_at).getTime());
       }
     });
 
-    // 2. Raccogli tutti gli id sessione per la singola query sui log
-    const allSessionIds = allSessions.map((s) => s.id);
-    let allLogs: { session_id: string; notes?: string }[] = [];
+    const recentMetricAthletes = new Set<string>();
+    allMetrics.forEach((m) => {
+      recentMetricAthletes.add(m.athlete_id);
+    });
 
+    const recentOnboardingAthletes = new Set<string>();
+    allOnboarding.forEach((o) => {
+      const updatedMs = o.updated_at ? new Date(o.updated_at).getTime() : 0;
+      const createdMs = createdAtMap.get(o.athlete_id) || 0;
+      const isFirst28 = createdMs > 0 && now - createdMs < 28 * 24 * 60 * 60 * 1000;
+      if (isFirst28 || now - updatedMs <= 28 * 24 * 60 * 60 * 1000) {
+        recentOnboardingAthletes.add(o.athlete_id);
+      }
+    });
+
+    const allSessionIds = allSessions.map((s) => s.id);
+    let allLogs: { session_id: string; notes?: string | null }[] = [];
     if (allSessionIds.length > 0) {
       const { data: logsData } = await supabase
         .from('exercise_logs')
@@ -573,49 +835,45 @@ export async function fetchBatchAthletesAdherence(athleteIds: string[]): Promise
       if (logsData) allLogs = logsData;
     }
 
-    const logsBySession = new Map<string, typeof allLogs>();
+    const logsBySession = new Map<string, { session_id: string; notes?: string | null }[]>();
     allLogs.forEach((l) => {
       const list = logsBySession.get(l.session_id) || [];
       list.push(l);
       logsBySession.set(l.session_id, list);
     });
 
-    // 3. Calcola il punteggio per ogni atleta
     idsToFetch.forEach((athId) => {
       const sessions = sessionsByAthlete.get(athId) || [];
       const completedSessions = sessions.filter((s) => isCompletedSession(s)).length;
-      const skippedWithReasonSessions = sessions.filter((s) => s.status === 'skipped' && Boolean(s.skip_reason)).length;
+      const skippedWithReasonSessions = sessions.filter(
+        (s) => s.status === 'skipped' && Boolean(s.skip_reason)
+      ).length;
 
-      const assignment = assignedByAthlete.get(athId);
-      const assignedWorkout = assignment?.workouts as unknown as { workout_exercises?: { day_name?: string }[] } | null;
-      let weeklyDays = 3;
+      const assignment = assignedByAthlete.get(athId) || null;
+      const structure = extractWorkoutStructure(assignment?.workouts?.workout_exercises);
+      const { targetPerWeek, isConfigured } = resolveWeeklyTarget(
+        assignment?.target_sessions_per_week,
+        structure.splitDaysCount
+      );
+      const totalPrescribedSessions = targetPerWeek * 4;
 
-      if (assignedWorkout?.workout_exercises && assignedWorkout.workout_exercises.length > 0) {
-        const uniqueDays = new Set(assignedWorkout.workout_exercises.map((e) => e.day_name).filter(Boolean));
-        if (uniqueDays.size > 0) weeklyDays = uniqueDays.size;
-      }
-
-      const totalPrescribedSessions = weeklyDays * 4;
-
-      let loggedSets = 0;
-      let setsWithFeedback = 0;
-
+      const athleteLogs: { session_id: string; notes?: string | null }[] = [];
       sessions.forEach((s) => {
-        const sessionLogs = logsBySession.get(s.id) || [];
-        loggedSets += sessionLogs.length;
-
-        const hasSessionFeedback = (s.rpe !== null && s.rpe !== undefined && Number(s.rpe) > 0) || (Boolean(s.notes) && s.notes.trim().length > 0);
-        setsWithFeedback += sessionLogs.filter((l) => {
-          return Boolean(l.notes && l.notes.trim().length > 0) || hasSessionFeedback;
-        }).length;
+        const sessionLogs = logsBySession.get(s.id);
+        if (sessionLogs) athleteLogs.push(...sessionLogs);
       });
 
-      // Calcolo serie equo e contestualizzato alle sedute svolte
-      const expectedSets = completedSessions > 0
-        ? Math.max(1, completedSessions * 14)
-        : Math.max(1, totalPrescribedSessions * 14);
-      const totalPrescribedSets = Math.max(loggedSets, expectedSets);
-      const hasCompletedCheckinOrOnboarding = onboardingByAthlete.get(athId) === true;
+      const { loggedSets, weightedFeedbackPoints } = computeFeedbackScoreInputs(sessions, athleteLogs);
+      const totalPrescribedSets =
+        completedSessions > 0
+          ? computePrescribedSetsForSessions(sessions, structure)
+          : Math.max(1, totalPrescribedSessions * structure.avgSetsPerSession);
+
+      const hasMetric = recentMetricAthletes.has(athId);
+      const hasOnboarding = recentOnboardingAthletes.has(athId);
+      const createdMs = createdAtMap.get(athId) || 0;
+      const isNewFirst7 = createdMs > 0 && now - createdMs < 7 * 24 * 60 * 60 * 1000;
+      const isCalibrating = !assignment || (isNewFirst7 && completedSessions < 2);
 
       const scoreResult = computeAdherenceScore({
         athleteId: athId,
@@ -624,8 +882,17 @@ export async function fetchBatchAthletesAdherence(athleteIds: string[]): Promise
         skippedWithReasonSessions,
         totalPrescribedSets,
         loggedSets,
-        setsWithRpeOrNotes: setsWithFeedback,
-        hasCompletedCheckinOrOnboarding,
+        weightedFeedbackPoints,
+        hasCompletedCheckinOrOnboarding: hasMetric || hasOnboarding,
+        targetSessionsPerWeek: targetPerWeek,
+        splitDaysCount: structure.splitDaysCount,
+        isTargetConfigured: isConfigured,
+        isCalibrating,
+        checkinDetailLabel: hasMetric
+          ? 'Misure aggiornate negli ultimi 28 gg'
+          : hasOnboarding
+          ? 'Onboarding completato di recente'
+          : 'Registra peso o check-in (ultimi 28 gg)',
       });
 
       adherenceMemoryCache.set(athId, { result: scoreResult, timestamp: Date.now() });
@@ -644,7 +911,7 @@ export async function fetchBatchAthletesAdherence(athleteIds: string[]): Promise
           skippedWithReasonSessions: 0,
           totalPrescribedSets: 144,
           loggedSets: 0,
-          setsWithRpeOrNotes: 0,
+          weightedFeedbackPoints: 0,
           hasCompletedCheckinOrOnboarding: false,
         });
       }

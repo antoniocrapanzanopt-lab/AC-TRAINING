@@ -710,6 +710,218 @@ export const getAthleteContractStatus = async (
   return { activeTemplate, latestSignature, needsSignature };
 };
 
+export interface AthleteContractSummary {
+  athleteId: string;
+  signed: boolean;
+  needsSignature: boolean;
+  signedAt?: string;
+  contractVersion?: string;
+  videoPublic?: boolean;
+  testimonialPact?: boolean;
+}
+
+let batchStatusCache: {
+  key: string;
+  timestamp: number;
+  data: {
+    activeTemplate: PublishedContractTemplate;
+    statusMap: Record<string, AthleteContractSummary>;
+  };
+} | null = null;
+const BATCH_STATUS_TTL_MS = 60_000;
+
+/**
+ * Caricamento batch leggero dello stato firma liberatoria/contratto per una lista di atleti.
+ * 1. Query primaria leggerissima su athlete_contract_signatures (nessuna immagine base64).
+ * 2. I fallback pesanti (onboarding/notes) vengono eseguiti SOLO per gli atleti ancora non trovati.
+ * 3. Cache in memoria di 60s per rendere istantaneo il cambio tab.
+ */
+export const fetchBatchContractStatus = async (
+  athleteIds: string[],
+  forceRefresh = false
+): Promise<{
+  activeTemplate: PublishedContractTemplate;
+  statusMap: Record<string, AthleteContractSummary>;
+}> => {
+  const cacheKey = [...athleteIds].sort().join(',');
+  if (
+    !forceRefresh &&
+    batchStatusCache &&
+    batchStatusCache.key === cacheKey &&
+    Date.now() - batchStatusCache.timestamp < BATCH_STATUS_TTL_MS
+  ) {
+    return batchStatusCache.data;
+  }
+
+  const activeTemplate = await fetchActiveContractTemplate();
+  const statusMap: Record<string, AthleteContractSummary> = {};
+
+  if (athleteIds.length === 0) {
+    return { activeTemplate, statusMap };
+  }
+
+  for (const id of athleteIds) {
+    statusMap[id] = { athleteId: id, signed: false, needsSignature: true };
+  }
+
+  const recordMatch = (
+    athleteId: string,
+    templateId: string | undefined,
+    contractVersion: string | undefined,
+    signedAt: string | undefined,
+    consents: Record<string, unknown> | undefined
+  ) => {
+    const existing = statusMap[athleteId];
+    if (existing?.signed && existing.signedAt && signedAt) {
+      if (new Date(signedAt).getTime() <= new Date(existing.signedAt).getTime()) {
+        return;
+      }
+    }
+    const ver = contractVersion || '2026/2027';
+    const tplId = templateId || DEFAULT_ACTIVE_TEMPLATE_ID;
+    const needsSignature =
+      tplId !== activeTemplate.id && ver !== activeTemplate.versionLabel;
+
+    statusMap[athleteId] = {
+      athleteId,
+      signed: true,
+      needsSignature,
+      signedAt,
+      contractVersion: ver,
+      videoPublic: Boolean(consents?.videoPublic ?? false),
+      testimonialPact: Boolean(consents?.testimonialPact ?? false),
+    };
+  };
+
+  try {
+    // STEP 1: query leggerissima sulla tabella dedicata (zero base64)
+    const sigRes = await supabase
+      .from('athlete_contract_signatures')
+      .select('athlete_id, template_id, contract_version, signed_at, consent_video_public, consent_testimonial_pact')
+      .in('athlete_id', athleteIds)
+      .order('signed_at', { ascending: false });
+
+    if (!sigRes.error && sigRes.data) {
+      for (const row of sigRes.data) {
+        const rec = row as {
+          athlete_id?: string;
+          template_id?: string;
+          contract_version?: string;
+          signed_at?: string;
+          consent_video_public?: boolean;
+          consent_testimonial_pact?: boolean;
+        };
+        if (rec.athlete_id) {
+          recordMatch(rec.athlete_id, rec.template_id, rec.contract_version, rec.signed_at, {
+            videoPublic: rec.consent_video_public,
+            testimonialPact: rec.consent_testimonial_pact,
+          });
+        }
+      }
+    }
+
+    // STEP 2: fallback legacy solo per gli atleti NON già trovati nella tabella dedicata
+    const missingIds = athleteIds.filter((id) => !statusMap[id]?.signed);
+    if (missingIds.length > 0) {
+      const [onbRes, notesRes] = await Promise.all([
+        supabase
+          .from('athlete_onboarding_responses')
+          .select('athlete_id, answers, updated_at')
+          .in('athlete_id', missingIds),
+        supabase
+          .from('athlete_notes')
+          .select('athlete_id, content, created_at')
+          .in('athlete_id', missingIds)
+          .like('content', '[AC%'),
+      ]);
+
+      if (!onbRes.error && onbRes.data) {
+        for (const row of onbRes.data) {
+          const athId = (row as { athlete_id?: string }).athlete_id;
+          const answers = (row as { answers?: Record<string, unknown> }).answers;
+          if (athId && answers && typeof answers === 'object' && answers.signedContract && typeof answers.signedContract === 'object') {
+            const sc = answers.signedContract as Record<string, unknown>;
+            recordMatch(
+              athId,
+              sc.templateId ? String(sc.templateId) : undefined,
+              sc.contractVersion ? String(sc.contractVersion) : undefined,
+              sc.signedAt ? String(sc.signedAt) : undefined,
+              sc.consents && typeof sc.consents === 'object' ? (sc.consents as Record<string, unknown>) : undefined
+            );
+          }
+        }
+      }
+
+      if (!notesRes.error && notesRes.data) {
+        for (const row of notesRes.data) {
+          const athId = (row as { athlete_id?: string }).athlete_id;
+          const content = (row as { content?: string }).content || '';
+          const createdAt = (row as { created_at?: string }).created_at;
+          if (!athId) continue;
+          try {
+            if (content.startsWith('[AC_SIGNED_CONTRACT]:')) {
+              const parsed = JSON.parse(content.replace('[AC_SIGNED_CONTRACT]:', '')) as Record<string, unknown>;
+              if (parsed && (parsed.signatureDataUrl || parsed.signatureImage)) {
+                recordMatch(
+                  athId,
+                  parsed.templateId ? String(parsed.templateId) : undefined,
+                  parsed.contractVersion ? String(parsed.contractVersion) : undefined,
+                  parsed.signedAt ? String(parsed.signedAt) : createdAt,
+                  parsed.consents && typeof parsed.consents === 'object' ? (parsed.consents as Record<string, unknown>) : undefined
+                );
+              }
+            } else if (content.startsWith('[AC_ONBOARDING_DATA]:')) {
+              const parsed = JSON.parse(content.replace('[AC_ONBOARDING_DATA]:', '')) as Record<string, unknown>;
+              const answers = parsed.answers && typeof parsed.answers === 'object' ? (parsed.answers as Record<string, unknown>) : undefined;
+              const rawSc = answers?.signedContract || parsed.signedContract;
+              const sc = rawSc && typeof rawSc === 'object' ? (rawSc as Record<string, unknown>) : undefined;
+              if (sc) {
+                recordMatch(
+                  athId,
+                  sc.templateId ? String(sc.templateId) : undefined,
+                  sc.contractVersion ? String(sc.contractVersion) : undefined,
+                  sc.signedAt ? String(sc.signedAt) : createdAt,
+                  sc.consents && typeof sc.consents === 'object' ? (sc.consents as Record<string, unknown>) : undefined
+                );
+              }
+            }
+          } catch {
+            // ignore malformed backup JSON
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore batch fetch errors and return partial map
+  }
+
+  // Fallback cache locale (coerente con getAthleteSignedContract)
+  for (const athId of athleteIds) {
+    if (statusMap[athId]?.signed) continue;
+    try {
+      const raw = localStorage.getItem(`ac_signed_contracts_v1_${athId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (parsed && (parsed.signatureDataUrl || parsed.signatureImage)) {
+          recordMatch(
+            athId,
+            parsed.templateId ? String(parsed.templateId) : undefined,
+            parsed.contractVersion ? String(parsed.contractVersion) : undefined,
+            parsed.signedAt ? String(parsed.signedAt) : undefined,
+            parsed.consents && typeof parsed.consents === 'object' ? (parsed.consents as Record<string, unknown>) : undefined
+          );
+        }
+      }
+    } catch {
+      // ignore localStorage errors
+    }
+  }
+
+  const result = { activeTemplate, statusMap };
+  batchStatusCache = { key: cacheKey, timestamp: Date.now(), data: result };
+  return result;
+};
+
 export const areRequiredConsentsGiven = (consents: ContractConsents): boolean =>
   REQUIRED_CONSENT_KEYS.every((key) => consents[key]);
 

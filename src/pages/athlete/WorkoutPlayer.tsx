@@ -67,6 +67,8 @@ interface WorkoutPlayerProps {
   targetWeekNumber?: number;
   targetDayName?: string;
   isReadOnlyPreview?: boolean;
+  simulationBanner?: string;
+  onSimulationComplete?: () => void;
   onClose: () => void;
 }
 
@@ -77,6 +79,8 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   targetWeekNumber,
   targetDayName,
   isReadOnlyPreview = false,
+  simulationBanner,
+  onSimulationComplete,
   onClose,
 }) => {
   // Mantiene lo schermo dello smartphone sempre acceso durante l'esecuzione dell'allenamento
@@ -88,6 +92,10 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   const { checkAndUpdateAutoPR } = useMetrics();
   const { user } = useAuth();
   const { athletes } = useAthletes();
+
+  // Stato mini-guida flottante attiva SOLO in modalità simulazione (tour interattivo)
+  const [simTipIdx, setSimTipIdx] = useState(0);
+  const [simTipMin, setSimTipMin] = useState(true);
 
   // Atleta Corrente
   const currentAthlete = user
@@ -535,7 +543,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
     startTimestampRef.current = Date.now() - elapsedTime * 1000;
     setIsTimerRunning(true);
 
-    if (!sessionId && navigator.onLine) {
+    if (!isReadOnlyPreview && !sessionId && navigator.onLine) {
       const weekNum = currentWeekNumber;
       const dayName = currentDayName;
       startWorkoutSession(workout.id, targetAthleteId || athleteId, weekNum, dayName).then((res) => {
@@ -635,7 +643,7 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
           setIsWorkoutStarted(true);
           setIsTimerRunning(true);
           startTimestampRef.current = Date.now() - elapsedTime * 1000;
-          if (!sessionId && navigator.onLine) {
+          if (!isReadOnlyPreview && !sessionId && navigator.onLine) {
             const weekNum = currentWeekNumber;
             const dayName = currentDayName;
             startWorkoutSession(workout.id, targetAthleteId || athleteId, weekNum, dayName).then((res) => {
@@ -812,11 +820,19 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
     if (isReadOnlyPreview) {
       setShowQuestionnaireModal(false);
       setIsTimerRunning(false);
-      showWarning(
-        'Modalità Anteprima (Sola Lettura)',
-        'Test completato: nessuna sessione o log è stato salvato sul profilo del cliente.'
-      );
-      onClose();
+      if (onSimulationComplete) {
+        showSuccess(
+          'Simulazione completata!',
+          'Ottimo lavoro: nessun dato è stato salvato sul tuo profilo reale.'
+        );
+        onSimulationComplete();
+      } else {
+        showWarning(
+          'Modalità Anteprima (Sola Lettura)',
+          'Test completato: nessuna sessione o log è stato salvato sul profilo del cliente.'
+        );
+        onClose();
+      }
       return;
     }
     if (isSubmittingRef.current) return;
@@ -1133,8 +1149,15 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
   return (
     <div className="fixed inset-0 bg-[var(--color-surface)] dark:bg-gradient-to-b dark:from-[var(--color-surface)] dark:via-cyan-950/20 dark:to-[var(--color-surface)] z-50 flex flex-col font-sans overflow-hidden">
       {isReadOnlyPreview && (
-        <div className="bg-zinc-950 border-b border-amber-500/50 px-3 py-1.5 text-center text-[11px] font-black text-amber-400 tracking-wide shrink-0">
-          ANTEPRIMA CLIENTE • SOLA LETTURA — Puoi testare il Workout Player senza salvare dati sul profilo del cliente
+        <div
+          className={
+            simulationBanner
+              ? 'bg-slate-950 border-b border-cyan-400/60 px-3 py-1.5 text-center text-[11px] font-black text-cyan-300 tracking-wide shrink-0'
+              : 'bg-zinc-950 border-b border-amber-500/50 px-3 py-1.5 text-center text-[11px] font-black text-amber-400 tracking-wide shrink-0'
+          }
+        >
+          {simulationBanner ||
+            'ANTEPRIMA CLIENTE • SOLA LETTURA — Puoi testare il Workout Player senza salvare dati sul profilo del cliente'}
         </div>
       )}
       {/* ── HEADER LIVE ELEGANTE & SPAZIOSO ── */}
@@ -1498,6 +1521,74 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
                     circuitTotalRounds={circuitConfig.totalRounds}
                   />
                 );
+                if (Boolean(simulationBanner) && currentIdx === 0) {
+                  elements.push(
+                    <div
+                      key="sim-inline-legend"
+                      className="rounded-2xl border border-cyan-400/45 bg-slate-950/90 p-3 sm:p-4 space-y-2.5 shadow-lg"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                          <Info className="w-3.5 h-3.5 shrink-0" />
+                          Legenda rapida della scheda qui sopra
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-400 hidden sm:inline">
+                          Solo nella simulazione
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                        <div className="flex items-start gap-2 rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2">
+                          <span className="px-1.5 py-0.5 rounded-md bg-cyan-400/15 border border-cyan-400/40 text-cyan-300 font-black text-[10px] shrink-0">
+                            Video 3D
+                          </span>
+                          <span className="text-slate-300 leading-snug text-[11px]">
+                            Mostra l’esecuzione tecnica dell’esercizio.
+                          </span>
+                        </div>
+                        <div className="flex items-start gap-2 rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2">
+                          <span className="px-1.5 py-0.5 rounded-md bg-cyan-400 text-slate-950 font-black text-[10px] shrink-0">
+                            Inizia &gt;
+                          </span>
+                          <span className="text-slate-300 leading-snug text-[11px]">
+                            Apre la schermata per registrare kg, rip e note.
+                          </span>
+                        </div>
+                        <div className="flex items-start gap-2 rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2">
+                          <span className="px-1.5 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-white font-black font-mono text-[10px] shrink-0">
+                            3×8-10
+                          </span>
+                          <span className="text-slate-300 leading-snug text-[11px]">
+                            Numero di serie e ripetizioni obiettivo per serie.
+                          </span>
+                        </div>
+                        <div className="flex items-start gap-2 rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2">
+                          <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/45 text-amber-300 font-black font-mono text-[10px] shrink-0">
+                            60kg
+                          </span>
+                          <span className="text-slate-300 leading-snug text-[11px]">
+                            Peso indicativo consigliato di partenza.
+                          </span>
+                        </div>
+                        <div className="flex items-start gap-2 rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2">
+                          <span className="px-1.5 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-slate-200 font-black font-mono text-[10px] shrink-0">
+                            RIR 2
+                          </span>
+                          <span className="text-slate-300 leading-snug text-[11px]">
+                            Lascia ~2 ripetizioni in riserva (equivale a RPE 8).
+                          </span>
+                        </div>
+                        <div className="flex items-start gap-2 rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2">
+                          <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-black font-mono text-[10px] shrink-0">
+                            90s
+                          </span>
+                          <span className="text-slate-300 leading-snug text-[11px]">
+                            Recupero: parte il timer automatico quando salvi.
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
                 i++;
                 continue;
               }
@@ -2068,6 +2159,130 @@ export const WorkoutPlayer: React.FC<WorkoutPlayerProps> = ({
           }}
         />
       )}
+
+      {/* ── GUIDA INTERATTIVA FLOTTANTE (ATTIVA SOLO IN MODALITÀ SIMULAZIONE) ── */}
+      {Boolean(simulationBanner) && (() => {
+        const simTips = [
+          {
+            badge: '1/5 · Leggi i parametri',
+            title: 'Cosa significano i numeri sull’esercizio',
+            text: '3 SERIE × 8-10 = blocchi e ripetizioni · 60kg = carico target · RIR 2 = lascia ~2 ripetizioni pulite in riserva · 90s = recupero tra le serie.',
+          },
+          {
+            badge: '2/5 · Entra nella compilazione',
+            title: 'Premi «Inizia >» o «Video 3D»',
+            text: 'Tocca «Video 3D» per vedere la tecnica corretta. Tocca «Inizia >» su Panca Piana per aprire la schermata dove registri le serie.',
+          },
+          {
+            badge: '3/5 · Compila kg e ripetizioni',
+            title: 'Spunta ogni serie svolta',
+            text: 'Inserisci il peso reale usato e le ripetizioni chiuse, poi spunta la serie: parte subito in automatico il timer di recupero (90s).',
+          },
+          {
+            badge: '4/5 · Note, RPE e progressi',
+            title: 'Lascia sempre il tuo feedback',
+            text: 'Usa le note per segnalare dolori o aumenti di carico e a fine seduta scegli l’RPE (1–10): aiuta il Coach e alza il tuo punteggio.',
+          },
+          {
+            badge: '5/5 · Imprevisto o Fine',
+            title: 'Come chiudere la seduta',
+            text: 'Se non puoi allenarti premi «Comunica Imprevisto». Quando finisci premi «Termina Allenamento»: in questa prova non salva nulla sul profilo.',
+          },
+        ];
+        const tip = simTips[simTipIdx] || simTips[0];
+
+        if (simTipMin) {
+          return (
+            <div className="fixed bottom-[max(5.5rem,calc(env(safe-area-inset-bottom,0px)+5.2rem))] right-3 z-[999] pointer-events-auto">
+              <button
+                type="button"
+                onClick={() => setSimTipMin(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-slate-950/95 border border-cyan-400/70 text-cyan-300 text-xs font-black shadow-2xl cursor-pointer hover:bg-slate-900"
+              >
+                <Info className="w-4 h-4 shrink-0" />
+                <span>Guida ({simTipIdx + 1}/5)</span>
+              </button>
+            </div>
+          );
+        }
+
+        return (
+          <div className="fixed inset-x-0 bottom-[max(5.5rem,calc(env(safe-area-inset-bottom,0px)+5.2rem))] z-[999] px-3 flex justify-center pointer-events-none">
+            <div className="w-full max-w-lg rounded-2xl bg-slate-950/96 border-2 border-cyan-400/75 shadow-[0_18px_45px_rgba(0,0,0,0.75)] backdrop-blur-xl p-3.5 space-y-2 pointer-events-auto">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="inline-block px-2 py-0.5 rounded-full bg-cyan-400/20 text-cyan-300 text-[9px] font-black uppercase tracking-wider">
+                    {tip.badge}
+                  </span>
+                  <h4 className="text-xs sm:text-sm font-black text-white mt-0.5">
+                    {tip.title}
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSimTipMin(true)}
+                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-bold cursor-pointer shrink-0"
+                  title="Riduci guida"
+                >
+                  Riduci
+                </button>
+              </div>
+
+              <p className="text-[11px] sm:text-xs text-slate-200 leading-snug">
+                {tip.text}
+              </p>
+
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800">
+                <div className="flex items-center gap-1">
+                  {simTips.map((_, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => setSimTipIdx(i)}
+                      aria-label={`Consiglio ${i + 1}`}
+                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                        i === simTipIdx ? 'w-5 bg-cyan-400' : 'w-1.5 bg-slate-700'
+                      }`}
+                    />
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {simTipIdx > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSimTipIdx((p) => Math.max(0, p - 1))}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold cursor-pointer"
+                    >
+                      Indietro
+                    </button>
+                  )}
+                  {simTipIdx < simTips.length - 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => setSimTipIdx((p) => Math.min(simTips.length - 1, p + 1))}
+                      className="px-3 py-1 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-slate-950 text-[11px] font-black cursor-pointer"
+                    >
+                      Avanti
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onSimulationComplete) onSimulationComplete();
+                        else onClose();
+                      }}
+                      className="px-3 py-1 rounded-lg bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-[11px] font-black cursor-pointer"
+                    >
+                      Prosegui Tour
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

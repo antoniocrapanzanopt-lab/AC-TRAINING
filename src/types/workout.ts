@@ -82,6 +82,7 @@ export interface AthleteAssignedWorkout {
   assigned_by: string;
   assigned_date: string;
   start_date?: string;
+  target_sessions_per_week?: number | null;
   is_active: boolean;
   workout?: WorkoutTemplate; // joined data
   athlete?: {

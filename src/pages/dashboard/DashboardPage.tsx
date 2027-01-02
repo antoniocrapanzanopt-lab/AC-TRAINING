@@ -1,6 +1,5 @@
 import React, { useState, useMemo } from 'react';
 import {
-  UserPlus,
   DollarSign,
   ChevronRight,
   RefreshCw,
@@ -14,7 +13,6 @@ import {
   Dumbbell,
   X,
   Info,
-  Sparkles,
   Briefcase,
   Users,
 } from 'lucide-react';
@@ -51,7 +49,7 @@ import { AutomationDecisionsWidget } from './components/AutomationDecisionsWidge
 import { RecentActivityWidget, SystemActivityItem } from './components/RecentActivityWidget';
 
 export const DashboardPage: React.FC = () => {
-  const { setActiveTab, ownerProfile } = useApp();
+  const { setActiveTab } = useApp();
   const { athletes, setSelectedAthleteId } = useAthletes();
   const { packages } = usePackages();
   const { subscriptions } = useSubscriptions();
@@ -372,57 +370,8 @@ export const DashboardPage: React.FC = () => {
   return (
     <div className="space-y-7 max-w-[1600px] mx-auto pb-12 animate-in fade-in duration-200">
       {/* ─── 1. HERO SECTION OPERATIVA: CENTRO COMANDO ─── */}
-      <div className="p-6 sm:p-7 rounded-3xl bg-gradient-to-br from-slate-900/95 via-slate-950 to-slate-950 border border-slate-800 shadow-2xl space-y-6 relative overflow-hidden group">
+      <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-br from-slate-900/95 via-slate-950 to-slate-950 border border-slate-800 shadow-2xl relative overflow-hidden group">
         <div className="absolute right-0 top-0 w-96 h-96 bg-[var(--color-primary)]/10 rounded-full blur-[100px] pointer-events-none group-hover:bg-[var(--color-primary)]/15 transition-all duration-700" />
-
-        {/* Riga Superiore: Saluto e Pulsanti Rapidi */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 relative z-10 border-b border-slate-800/80 pb-5">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-2.5 py-0.5 rounded-full bg-[var(--color-primary)]/10 text-[var(--color-primary)] font-bold text-[10px] uppercase tracking-wider border border-[var(--color-primary)]/25 flex items-center gap-1">
-                <Sparkles className="w-3 h-3" />
-                Centro di Controllo Gestionale & Performance
-              </span>
-              <span className="text-xs text-slate-500 font-semibold">
-                {new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-              </span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-              Centro Comando, {ownerProfile?.fullName || 'Coach Antonio'} 👋
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-400 font-medium">
-              Monitoraggio finanziario, controllo diretto delle trattative ed analisi avanzata delle schede atleta.
-            </p>
-          </div>
-
-          {/* 3 Pulsanti Rapidi Primari */}
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setActiveTab('atleti')}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-[var(--color-primary)] text-white font-bold text-xs transition-all shadow cursor-pointer active:scale-95"
-            >
-              <UserPlus className="w-4 h-4 text-[var(--color-primary)]" />
-              <span>Nuovo Atleta</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('schede')}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-400 text-white font-bold text-xs transition-all shadow cursor-pointer active:scale-95"
-            >
-              <Dumbbell className="w-4 h-4 text-amber-400" />
-              <span>Nuova Scheda</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('pagamenti')}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] text-slate-950 font-black text-xs transition-all shadow-[0_0_20px_rgba(234,179,8,0.25)] cursor-pointer active:scale-95"
-            >
-              <DollarSign className="w-4 h-4" />
-              <span>Registra Incasso</span>
-            </button>
-          </div>
-        </div>
 
         {/* Riepilogo Operativo Integrato a 4 Indicatori Live con Evidenza Azioni */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 relative z-10">

@@ -65,7 +65,7 @@ BEGIN
     RAISE NOTICE 'OK Test 2: coach AAL1 bloccato';
 END $$;
 
--- Test 3: Coach AAL2 autorizzato (inclusa regola pending_payment)
+-- Test 3: Coach AAL2 autorizzato (inclusi pending_payment e copilot_alert)
 DO $$
 BEGIN
     PERFORM pg_temp.as_user(public.get_coach_uid(), 'aal2', 'antonio.crapanzanopt@gmail.com');
@@ -77,8 +77,13 @@ BEGIN
     VALUES ('test:aal2:pending', public.get_coach_uid(), 'pending_payment', 'handled')
     ON CONFLICT (action_key) DO UPDATE SET status = EXCLUDED.status;
 
-    DELETE FROM public.automation_action_states WHERE action_key IN ('test:aal2', 'test:aal2:pending');
-    RAISE NOTICE 'OK Test 3: coach AAL2 autorizzato su automation_action_states (inactivity + pending_payment)';
+    INSERT INTO public.automation_action_states (action_key, coach_id, rule_type, status)
+    VALUES ('test:aal2:copilot', public.get_coach_uid(), 'copilot_alert', 'handled')
+    ON CONFLICT (action_key) DO UPDATE SET status = EXCLUDED.status;
+
+    DELETE FROM public.automation_action_states
+    WHERE action_key IN ('test:aal2', 'test:aal2:pending', 'test:aal2:copilot');
+    RAISE NOTICE 'OK Test 3: coach AAL2 autorizzato su automation_action_states (inactivity + pending_payment + copilot_alert)';
 END $$;
 
 ROLLBACK;

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Shield, Crown, HelpCircle } from 'lucide-react';
+import { HelpCircle } from 'lucide-react';
 import { getAdherenceRank } from '../../utils/adherenceRanks';
+import { RankCrestIcon } from './RankCrestIcon';
 
 export interface AdherenceRankBadgeProps {
   /** Percentuale di aderenza (0–100), o null/undefined se non disponibile */
@@ -13,6 +14,8 @@ export interface AdherenceRankBadgeProps {
   size?: 'sm' | 'md' | 'lg';
   /** Classi CSS aggiuntive per il contenitore */
   className?: string;
+  /** Attiva animazione shimmer/glow continua sul badge */
+  animated?: boolean;
 }
 
 export const AdherenceRankBadge: React.FC<AdherenceRankBadgeProps> = ({
@@ -21,6 +24,7 @@ export const AdherenceRankBadge: React.FC<AdherenceRankBadgeProps> = ({
   showNextRank = false,
   size = 'md',
   className = '',
+  animated = false,
 }) => {
   const [isHovered, setIsHovered] = useState(false);
   const result = getAdherenceRank(adherence);
@@ -28,21 +32,21 @@ export const AdherenceRankBadge: React.FC<AdherenceRankBadgeProps> = ({
   // Dimensioni specifiche in base a size
   const sizeStyles = {
     sm: {
-      badge: 'px-2.5 py-0.5 text-[10px] gap-1.5',
+      badge: 'pl-1.5 pr-2.5 py-0.5 text-[10px] gap-1.5',
       icon: 'w-3 h-3',
-      crown: 'w-2 h-2 -top-1 -right-1',
+      crestSize: 22,
       subtext: 'text-[9px]',
     },
     md: {
-      badge: 'px-3 py-1 text-xs gap-2',
+      badge: 'pl-2 pr-3 py-1 text-xs gap-2',
       icon: 'w-3.5 h-3.5',
-      crown: 'w-2.5 h-2.5 -top-1.5 -right-1',
+      crestSize: 26,
       subtext: 'text-[10px]',
     },
     lg: {
-      badge: 'px-4 py-1.5 text-sm gap-2.5',
+      badge: 'pl-2.5 pr-4 py-1.5 text-sm gap-2.5',
       icon: 'w-4 h-4',
-      crown: 'w-3 h-3 -top-2 -right-1.5',
+      crestSize: 32,
       subtext: 'text-xs',
     },
   }[size];
@@ -64,14 +68,17 @@ export const AdherenceRankBadge: React.FC<AdherenceRankBadgeProps> = ({
     );
   }
 
-  const { rank, nextRank, nextThreshold, pointsRemainingMessage, ariaLabel, tooltipText, isMaxRank } = result;
+  const { rank, nextRank, nextThreshold, pointsRemainingMessage, ariaLabel, tooltipText } = result;
   const score = result.score;
+  const isHighTier = score >= 80;
 
-  // Stili calcolati con opacità precisa per estetica tech/dark
+  // Stili metallici più intensi e impattanti in base al rango
   const badgeStyle: React.CSSProperties = {
-    backgroundColor: `${rank.color}15`, // ~8% opacità sfondo
-    borderColor: `${rank.color}55`, // ~33% opacità bordo
-    boxShadow: `0 0 12px ${rank.color}22`, // Glow discreto
+    background: `linear-gradient(135deg, ${rank.color}2e 0%, ${rank.color}12 55%, rgba(15,23,42,0.85) 100%)`,
+    borderColor: `${rank.color}${isHighTier ? 'aa' : '77'}`,
+    boxShadow: animated
+      ? `0 0 18px ${rank.color}44, inset 0 1px 0 ${rank.color}40`
+      : `0 0 12px ${rank.color}28, inset 0 1px 0 ${rank.color}26`,
   };
 
   return (
@@ -86,22 +93,25 @@ export const AdherenceRankBadge: React.FC<AdherenceRankBadgeProps> = ({
         aria-label={ariaLabel}
         title={tooltipText}
         style={badgeStyle}
-        className={`inline-flex items-center rounded-full border font-bold transition-all duration-300 select-none cursor-default ${sizeStyles.badge}`}
+        className={`inline-flex items-center rounded-full border font-black transition-all duration-300 select-none cursor-default ${
+          animated ? 'ac-badge-animated' : ''
+        } ${sizeStyles.badge}`}
       >
-        {/* Icona Scudo con Corona speciale per Gran Maestro */}
-        <div className="relative flex items-center justify-center shrink-0">
-          <Shield className={sizeStyles.icon} style={{ color: rank.color }} />
-          {isMaxRank && (
-            <Crown
-              className={`absolute ${sizeStyles.crown} text-amber-300 drop-shadow-[0_0_4px_rgba(250,204,21,0.8)]`}
-            />
-          )}
-        </div>
+        {/* Stemma araldico evolutivo */}
+        <RankCrestIcon
+          rankId={rank.id}
+          color={rank.color}
+          size={sizeStyles.crestSize}
+          className="shrink-0"
+        />
 
         {/* Nome Grado in Uppercase */}
         <span
-          style={{ color: rank.color }}
-          className="uppercase tracking-wider font-extrabold whitespace-nowrap"
+          style={{
+            color: rank.color,
+            textShadow: `0 0 12px ${rank.color}44`,
+          }}
+          className="uppercase tracking-[0.08em] font-black whitespace-nowrap"
         >
           {rank.name}
         </span>
@@ -149,8 +159,8 @@ export const AdherenceRankBadge: React.FC<AdherenceRankBadgeProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <Shield className="w-3.5 h-3.5" style={{ color: rank.color }} />
+          <div className="flex items-center gap-2">
+            <RankCrestIcon rankId={rank.id} color={rank.color} size={24} className="shrink-0" />
             <span className="text-xs font-bold text-white uppercase tracking-wide">
               {rank.name}
             </span>

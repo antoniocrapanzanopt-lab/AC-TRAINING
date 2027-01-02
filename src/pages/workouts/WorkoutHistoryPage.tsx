@@ -572,14 +572,9 @@ export const WorkoutHistoryPage: React.FC = () => {
             <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 shadow-lg shadow-amber-500/10">
               <History className="w-6 h-6 stroke-[2.5]" />
             </div>
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                Cronologia Allenamenti Live
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-400 font-medium">
-                Visualizza in tempo reale tutti i carichi, le serie e le note lasciate dagli atleti
-              </p>
-            </div>
+            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+              Cronologia Allenamenti
+            </h1>
           </div>
         </div>
 

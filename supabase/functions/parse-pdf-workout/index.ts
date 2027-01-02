@@ -78,6 +78,20 @@ serve(async (req) => {
       })
     }
 
+    // Protezione dimensione payload (evita abusi DoS / costi AI imprevisti)
+    if (typeof pdfText === 'string' && pdfText.length > 150000) {
+      return new Response(JSON.stringify({ error: 'Testo PDF troppo grande (limite massimo superato).' }), {
+        status: 413,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      })
+    }
+    if (typeof pdfBase64 === 'string' && pdfBase64.length > 8000000) {
+      return new Response(JSON.stringify({ error: 'File PDF troppo grande (massimo ~6 MB).' }), {
+        status: 413,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      })
+    }
+
     const apiKey = Deno.env.get('GEMINI_API_KEY') || ''
     if (!apiKey) {
       throw new Error('Secret GEMINI_API_KEY non configurato sul server.')

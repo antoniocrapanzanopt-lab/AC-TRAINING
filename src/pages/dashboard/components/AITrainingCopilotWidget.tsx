@@ -21,6 +21,7 @@ import {
 import { useAthletes } from '../../../context/AthletesContext';
 import { useApp } from '../../../context/AppContext';
 import { useWorkouts } from '../../../context/WorkoutsContext';
+import { useAuth } from '../../../context/AuthContext';
 import { useToast } from '../../../context/ToastContext';
 import { AICopilotActionModal, CopilotAlertContext } from './AICopilotActionModal';
 import { supabase } from '../../../lib/supabase';
@@ -72,7 +73,8 @@ export const AITrainingCopilotWidget: React.FC = () => {
   const { athletes, setSelectedAthleteId } = useAthletes();
   const { allAssignedWorkouts } = useWorkouts();
   const { setActiveTab } = useApp();
-  const { showSuccess, showInfo } = useToast();
+  const { user } = useAuth();
+  const { showSuccess, showInfo, showError } = useToast();
 
   // 1. FILTRI, RICERCA & ORDINAMENTO
   const [selectedCategory, setSelectedCategory] = useState<AttentionCategory>('all');
@@ -80,15 +82,43 @@ export const AITrainingCopilotWidget: React.FC = () => {
   const [sortBy, setSortBy] = useState<SortOption>('priority');
   const [showDismissed, setShowDismissed] = useState<boolean>(false);
 
-  // 2. ALERT GESTITI (DISMISSED) PERSISTITI IN LOCALSTORAGE
-  const [dismissedAlertIds, setDismissedAlertIds] = useState<Set<string>>(() => {
-    try {
-      const saved = localStorage.getItem('builder_copilot_dismissed_alerts');
-      return saved ? new Set<string>(JSON.parse(saved)) : new Set<string>();
-    } catch {
-      return new Set<string>();
+  // 2. ALERT GESTITI (DISMISSED) PERSISTITI SU SUPABASE (automation_action_states)
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<Set<string>>(() => new Set());
+  const [copilotRuleMissing, setCopilotRuleMissing] = useState<boolean>(false);
+
+  const loadDismissedAlerts = useCallback(async () => {
+    if (!user) return;
+    const { data, error } = await supabase
+      .from('automation_action_states')
+      .select('action_key')
+      .eq('rule_type', 'copilot_alert')
+      .eq('status', 'handled');
+
+    if (error) {
+      if (
+        error.code === '42P01' ||
+        error.code === 'PGRST205' ||
+        error.message?.includes('does not exist') ||
+        error.message?.includes('schema cache')
+      ) {
+        setCopilotRuleMissing(true);
+      }
+      return;
     }
-  });
+
+    setCopilotRuleMissing(false);
+    const next = new Set<string>();
+    for (const row of (data || []) as Array<{ action_key: string }>) {
+      if (row.action_key.startsWith('copilot:')) {
+        next.add(row.action_key.slice('copilot:'.length));
+      }
+    }
+    setDismissedAlertIds(next);
+  }, [user]);
+
+  useEffect(() => {
+    void loadDismissedAlerts();
+  }, [loadDismissedAlerts]);
 
   // 3. CARD ESPANDIBILI (DEFAULT COLLASSATE)
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
@@ -496,15 +526,66 @@ export const AITrainingCopilotWidget: React.FC = () => {
     };
   }, [fetchRealAttentionData]);
 
-  // ── GESTIONE DISMISS ALERT (SEGNA COME GESTITO) ──
-  const handleDismissAlert = (id: string, athleteName: string, e?: React.MouseEvent) => {
+  // ── GESTIONE DISMISS ALERT (PERSISTITA SU SUPABASE: automation_action_states) ──
+  const handleDismissAlert = async (
+    id: string,
+    athleteName: string,
+    athleteId?: string,
+    e?: React.MouseEvent
+  ) => {
     if (e) e.stopPropagation();
-    const updated = new Set(dismissedAlertIds);
-    updated.add(id);
-    setDismissedAlertIds(updated);
-    try {
-      localStorage.setItem('builder_copilot_dismissed_alerts', JSON.stringify(Array.from(updated)));
-    } catch (_) {}
+    const actionKey = `copilot:${id}`;
+
+    // Aggiornamento ottimistico immediato
+    setDismissedAlertIds((prev) => {
+      const updated = new Set(prev);
+      updated.add(id);
+      return updated;
+    });
+
+    if (!user) return;
+    if (copilotRuleMissing) {
+      showError(
+        'Esegui la migration 20261230_automation_copilot_alert_rule.sql su Supabase per salvare lo stato.'
+      );
+      return;
+    }
+
+    const isUuid = Boolean(
+      athleteId &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(athleteId)
+    );
+
+    const { error } = await supabase.from('automation_action_states').upsert(
+      {
+        action_key: actionKey,
+        coach_id: user.id,
+        rule_type: 'copilot_alert',
+        athlete_id: isUuid ? athleteId : null,
+        status: 'handled',
+        snooze_until: null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'action_key' }
+    );
+
+    if (error) {
+      // Rollback UI in caso di errore
+      setDismissedAlertIds((prev) => {
+        const updated = new Set(prev);
+        updated.delete(id);
+        return updated;
+      });
+      if (error.code === '23514') {
+        setCopilotRuleMissing(true);
+        showError(
+          'Esegui supabase/migrations/20261230_automation_copilot_alert_rule.sql su Supabase per abilitare il salvataggio.'
+        );
+        return;
+      }
+      showError('Impossibile archiviare la segnalazione su Supabase.');
+      return;
+    }
 
     showSuccess(
       'Alert Segnato come Gestito',
@@ -512,14 +593,34 @@ export const AITrainingCopilotWidget: React.FC = () => {
     );
   };
 
-  const handleRestoreAlert = (id: string, athleteName: string, e?: React.MouseEvent) => {
+  const handleRestoreAlert = async (id: string, athleteName: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    const updated = new Set(dismissedAlertIds);
-    updated.delete(id);
-    setDismissedAlertIds(updated);
-    try {
-      localStorage.setItem('builder_copilot_dismissed_alerts', JSON.stringify(Array.from(updated)));
-    } catch (_) {}
+    const actionKey = `copilot:${id}`;
+
+    // Aggiornamento ottimistico immediato
+    setDismissedAlertIds((prev) => {
+      const updated = new Set(prev);
+      updated.delete(id);
+      return updated;
+    });
+
+    if (!user) return;
+
+    const { error } = await supabase
+      .from('automation_action_states')
+      .delete()
+      .eq('action_key', actionKey);
+
+    if (error) {
+      // Rollback UI in caso di errore
+      setDismissedAlertIds((prev) => {
+        const updated = new Set(prev);
+        updated.add(id);
+        return updated;
+      });
+      showError('Impossibile ripristinare la segnalazione su Supabase.');
+      return;
+    }
 
     showInfo(
       'Alert Ripristinato',
@@ -1016,7 +1117,7 @@ export const AITrainingCopilotWidget: React.FC = () => {
                     {isDismissed ? (
                       <button
                         type="button"
-                        onClick={(e) => handleRestoreAlert(ath.id, ath.athleteName, e)}
+                        onClick={(e) => void handleRestoreAlert(ath.id, ath.athleteName, e)}
                         className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95"
                         title="Ripristina tra gli alert attivi"
                       >
@@ -1026,7 +1127,7 @@ export const AITrainingCopilotWidget: React.FC = () => {
                     ) : (
                       <button
                         type="button"
-                        onClick={(e) => handleDismissAlert(ath.id, ath.athleteName, e)}
+                        onClick={(e) => void handleDismissAlert(ath.id, ath.athleteName, ath.athleteId, e)}
                         className="p-2 sm:px-3 sm:py-2 rounded-xl bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-emerald-400 border border-slate-800 hover:border-emerald-500/40 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-sm active:scale-95 group/dismiss"
                         title="Segna come gestito / archivia questo alert"
                       >

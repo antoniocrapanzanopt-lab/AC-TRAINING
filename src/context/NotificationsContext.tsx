@@ -8,6 +8,7 @@ import {
   NotificationFilterOptions,
 } from '../types/notification';
 import { WebPushService } from '../lib/push/pushService';
+import { isUrgentNotification } from '../utils/painAnalysis';
 
 export interface NotificationsContextType {
   notifications: AppNotification[];
@@ -375,7 +376,7 @@ export const NotificationsProvider: React.FC<{ children: React.ReactNode }> = ({
         // Filtro Priorità
         if (options.priority && options.priority !== 'all') {
           if (options.priority === 'urgent') {
-            if (item.priority !== 'high' && item.priority !== 'critical') return false;
+            if (!isUrgentNotification(item)) return false;
           } else if (item.priority !== options.priority) {
             return false;
           }
@@ -443,7 +444,7 @@ export const NotificationsProvider: React.FC<{ children: React.ReactNode }> = ({
   const unreadTrophiesCount = notifications.filter((n) => !n.read_at && n.type === 'new_pr').length;
   const totalUnreadCount = notifications.filter((n) => !n.read_at).length;
   const hasUrgentAlert = notifications.some(
-    (n) => !n.read_at && (n.priority === 'high' || n.priority === 'critical')
+    (n) => !n.read_at && isUrgentNotification(n)
   );
 
   return (

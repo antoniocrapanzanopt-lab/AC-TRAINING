@@ -9,8 +9,6 @@ import {
   Moon,
   Utensils,
   Camera,
-  ChevronDown,
-  ChevronUp,
   Flame,
   Plus,
   ShieldCheck,
@@ -45,7 +43,6 @@ export const CoachAnamnesisDossier: React.FC<CoachAnamnesisDossierProps> = ({
   const [record, setRecord] = useState<AthleteOnboardingRecord | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isEditingWizardOpen, setIsEditingWizardOpen] = useState<boolean>(false);
-  const [showRawAnswers, setShowRawAnswers] = useState<boolean>(false);
   const [activePhotoModal, setActivePhotoModal] = useState<string | null>(null);
   const [signedContract, setSignedContract] = useState<AthleteSignedContract | null>(null);
   const [isContractModalOpen, setIsContractModalOpen] = useState<boolean>(false);
@@ -473,29 +470,6 @@ export const CoachAnamnesisDossier: React.FC<CoachAnamnesisDossierProps> = ({
             </button>
           )}
         </div>
-      </div>
-
-      {/* ─── ISPETTORE RISPOSTE INTEGRALI (COLLAPSIBLE) ─── */}
-      <div className="bg-[var(--color-panel)] border border-[var(--color-panel-border)] rounded-3xl overflow-hidden shadow-xl print:hidden">
-        <button
-          type="button"
-          onClick={() => setShowRawAnswers((prev) => !prev)}
-          className="w-full flex items-center justify-between p-4 text-left hover:bg-slate-100 dark:hover:bg-slate-900/50 transition-colors cursor-pointer"
-        >
-          <span className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-300 flex items-center gap-2">
-            <FileText className="w-4 h-4 text-[var(--color-primary)]" />
-            Visualizza Tutte le Risposte Integrali (Audit Anamnesi)
-          </span>
-          {showRawAnswers ? <ChevronUp className="w-4 h-4 text-slate-500 dark:text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-500 dark:text-slate-400" />}
-        </button>
-
-        {showRawAnswers && (
-          <div className="p-5 border-t border-slate-200 dark:border-slate-800/80 bg-slate-50 dark:bg-slate-950/60 space-y-3 font-mono text-xs text-slate-800 dark:text-slate-300">
-            <pre className="overflow-x-auto p-4 rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[11px] leading-relaxed text-slate-800 dark:text-slate-200">
-              {JSON.stringify(answers, null, 2)}
-            </pre>
-          </div>
-        )}
       </div>
 
       {/* ─── LIGHTBOX MODAL PER FOTO ─── */}
